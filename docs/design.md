@@ -1,6 +1,7 @@
 # sage-flow: design
 
-Status: **draft for discussion**, 2026-12-29. Nothing is built.
+Status: 2026-12-29. The screen is approved (`docs/mockup.py`), and flow files can be
+read and checked. Running them comes next.
 
 Each section says what's settled: **[Matt]** is a decision by Matt,
 **[proposed]** is a suggestion waiting for a yes. Open questions are at the end.
@@ -217,9 +218,10 @@ The `-e` options and the `_one` playbooks don't exist yet.
 | `id`, `title` | Name in config and log; name on screen |
 | `risk` | Required |
 | `confirm` | The text to type; required for `extreme`, not allowed elsewhere |
-| `run` | The command. A list runs as is; a string goes through `bash -c` |
+| `run` | The command. A list runs as is; a string goes through `bash -euo pipefail -c`, so any failing line fails the task |
 | `manual` | Instead of `run`: instructions for the human, see below |
-| `flow` | Instead of `run`: hand off to another flow |
+| `until` | With `manual`: a command that passes when it's done |
+| `flow` | Instead of `run`: hand off to another flow; `with` passes it variables |
 | `ask`, `if_stopped` | Text for the gate |
 | `output` | `show` puts the output on screen; default is only the last line, the rest in the log |
 | `backout` | See below. Also a setting of the whole flow |
@@ -230,7 +232,8 @@ The `-e` options and the `_one` playbooks don't exist yet.
 | `sensitive` | Don't record the output; the log says it was withheld |
 
 Variables use Jinja2, the same as Ansible: `target`, `targets`, `state_dir` and
-`vars` (from the flow, or `-e key=value`). All of them are known before the first
+each of the flow's `vars` by name. `-e key=value` overrides a var, and one without a
+value in the flow has to be given that way. All of them are known before the first
 task, so every command and every `extreme` text is worked out, and any mistake
 found, before anything runs.
 
@@ -334,6 +337,8 @@ each:
 | `start-new` | its own |
 | `move-dns`, `verify` | none; the gate says we're past the point of no return |
 
+- The global backout covers `each`. A task in `before` or `after` can have its own.
+  **[proposed]**
 - Each target starts with the global backout again. **[proposed]**
 - The gate lists what has been done so far, so the human can tell whether there's
   anything to undo. **[proposed]**
@@ -439,6 +444,18 @@ Each run has a directory, readable only by its user:
   logged, but not keys that aren't echoed. That's how a passphrase stays out of the
   log. Output of a `sensitive` task is left out, and the log says so.
 - Nothing is deleted automatically. `sage-flow runs` lists them.
+
+### System log
+
+Runs are also logged to the system log. **[Matt]** How **[proposed]**:
+
+- Native journald entries like those of sage-vitals (`SYSLOG_IDENTIFIER=sage-flow`),
+  with `SAGE_FLOW`, `SAGE_RUN`, `SAGE_TARGET` and `SAGE_TASK` as fields. Plain syslog
+  where there's no journald; rsyslog picks it up either way.
+- It gets every event: start and end of the run, each gate, what was typed, each
+  command, pass or fail, backouts. Failures at a higher priority.
+- Command output stays in the run's own log, and the first entry says where that is.
+  It can be long, and more people and machines can read the system log.
 
 ## On screen
 
@@ -546,8 +563,8 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 ### Steps
 
 1. Agree on this document
-2. Mock-up of the screen, as a throwaway script
-3. Flow file: loading, validation, `list`, `show`, `check`
+2. Mock-up of the screen: done, `docs/mockup.py`
+3. Flow file: loading, validation, `list`, `show`, `check`: built
 4. Engine: chain, gates, queue, rehearsal, log and state, with fake flows
 5. Failures: retry, verify, backout, Ctrl-C, resume
 6. `manual`, `interactive`, handoff to another flow
@@ -559,7 +576,8 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 
 ## Open questions
 
-None right now. The mock-up of the screen comes next.
+- **Q1. Does the system log get every event, or command output as well?** Proposed:
+  events only.
 
 ## Decisions
 
@@ -580,3 +598,5 @@ None right now. The mock-up of the screen comes next.
 | 2026-12-29 | Rich for the screen; `sysmatt-deploy/flows/` is a catalog path |
 | 2026-12-29 | `verify`: a failed change may continue if the checks after it pass |
 | 2026-12-29 | `state_dir`: per target, empty at the start, for passing data between tasks |
+| 2026-12-29 | The screen looks like the mock-up |
+| 2026-12-29 | Runs also go to the system log |

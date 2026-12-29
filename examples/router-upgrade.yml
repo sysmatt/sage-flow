@@ -1,0 +1,63 @@
+# A pretend router upgrade. Every task is bin/fake-task, so nothing is touched.
+name: example-router-upgrade
+description: Pretend to upgrade three routers, one at a time
+
+targets: [router1, router2, router3]
+target_notes:
+  router3: { last: true, note: the jump host's own connection goes through it }
+
+vars:
+  version: "7.25.3"
+
+each:
+  - id: versions
+    title: Versions
+    risk: zero
+    output: show
+    rehearse: run
+    run: [bin/fake-task, "{{ target }}: RouterOS 7.24.4, newest {{ version }}"]
+
+  - id: before
+    title: Tests before
+    risk: zero
+    baseline: true
+    rehearse: run
+    run: |
+      bin/fake-task "tunnel answers" "3 ports with a link" "Everything passed"
+      echo "ether1 ether3 ether5" > {{ state_dir | quote }}/ports
+
+  - id: backup
+    title: Backup
+    risk: zero
+    run: [bin/fake-task, export, stored]
+
+  - id: upgrade
+    title: Upgrade
+    risk: high
+    ask: |
+      Installs RouterOS {{ version }} and reboots twice.
+      The router's network goes down, and everything behind it.
+    if_stopped: the router is backed up, nothing else was changed.
+    timeout: 20m
+    run: [bin/fake-task, --every, "2", downloading, "installing, the router reboots", waiting for the router, it's back]
+    rehearse:
+      title: Plain reboot
+      risk: medium
+      ask: "In place of the upgrade: a plain reboot."
+      run: [bin/fake-task, --every, "2", rebooting, it's back]
+    backout:
+      title: Put the old RouterOS back
+      risk: extreme
+      confirm: "{{ target }}"
+      ask: Installs the old RouterOS and restores the backup taken before.
+      run: [bin/fake-task, --every, "2", downgrading, restoring the settings]
+
+  - id: after
+    title: Tests after
+    risk: zero
+    rehearse: run
+    timeout: 12m
+    run: |
+      bin/fake-task "tunnel answers" "3 ports with a link"
+      test "$(cat {{ state_dir | quote }}/ports)" = "ether1 ether3 ether5"
+      echo "Everything that worked before works again"

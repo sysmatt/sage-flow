@@ -1,0 +1,62 @@
+# A pretend move of a service to its spare server. Shows a flow without targets,
+# a global backout, a point of no return, a job for the human, and a variable
+# that has to be given.
+name: example-server-move
+description: Pretend to move a service to its spare server
+
+vars:
+  new_server:        # no value: sage-flow asks for -e new_server=...
+
+backout:
+  title: Start the old server again
+  risk: medium
+  ask: The new server stays off, and the old one takes over again.
+  run: [bin/fake-task, starting the old server]
+
+each:
+  - id: check-spare
+    title: Check the spare
+    risk: zero
+    rehearse: run
+    run: [bin/fake-task, "{{ new_server }} is ready"]
+
+  - id: fence-old
+    title: Stop the old server
+    risk: high
+    ask: The service is down from here until the new server has started.
+    if_stopped: nothing was changed.
+    run: [bin/fake-task, stopping the old server]
+
+  - id: old-is-down
+    title: Old server is down
+    risk: zero
+    run: [bin/fake-task, no answer]
+
+  - id: start-new
+    title: Start the new server
+    risk: medium
+    if_stopped: the service stays down.
+    run: [bin/fake-task, restoring the data, starting]
+    backout:
+      title: Stop the new server and start the old one
+      risk: high
+      run: [bin/fake-task, stopping the new server, starting the old server]
+
+  - id: new-answers
+    title: New server answers
+    risk: zero
+    run: [bin/fake-task, it answers]
+
+  - id: move-dns
+    title: Move the DNS name
+    risk: extreme
+    confirm: "{{ new_server }}"
+    backout: none
+    manual: Point the DNS name at {{ new_server }}.
+    if_stopped: both servers are up, and clients still go to the old one.
+    until: [bin/fake-task, looking up the name]
+
+  - id: clients
+    title: Clients arrive
+    risk: zero
+    run: [bin/fake-task, 12 clients online]

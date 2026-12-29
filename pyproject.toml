@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sage-flow"
+version = "0.1.0"
+description = "Walk a human through a delicate operation: checks, confirmations by risk, backouts, and a log of everything."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyYAML", "Jinja2", "rich"]
+
+[project.scripts]
+sage-flow = "sage_flow.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

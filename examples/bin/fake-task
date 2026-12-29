@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# A pretend task for the example flows: prints lines, waits between them, then
+# passes or fails. Touches nothing.
+#
+#   fake-task [--every SECONDS] [--fail] [LINE...]
+every=1 rc=0
+while [[ $1 == --* ]]; do
+    case $1 in
+        --every) every=$2; shift 2 ;;
+        --fail) rc=2; shift ;;
+        *) echo "fake-task: unknown option $1" >&2; exit 64 ;;
+    esac
+done
+for line; do
+    echo "$line"
+    sleep "$every"
+done
+exit "$rc"
