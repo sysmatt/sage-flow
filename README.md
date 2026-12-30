@@ -27,7 +27,7 @@ pretends:
 
 ```sh
 sage-flow run examples/router-upgrade.yml              # the real thing
-sage-flow run examples/router-upgrade.yml --rehearse
+sage-flow rehearse examples/router-upgrade.yml         # practice: checks run, changes are only shown
 sage-flow resume                                       # go on with the latest
 sage-flow runs                                         # earlier runs
 sage-flow log                                          # the latest one's log

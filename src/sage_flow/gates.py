@@ -23,7 +23,7 @@ COMMANDS = {
 }
 QUEUE_COMMANDS = ("list", "move N TO", "drop N", "restore NAME")
 # Answers that only some gates take. Listed so that no text to type can be one of them.
-OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old", "failed"}
+OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old", "problem"}
 TAKEN = {c.split()[0] for c in COMMANDS} | OPTION_WORDS | {"?"}
 
 
@@ -56,6 +56,7 @@ class Gate:
     badge: bool = True             # show the risk
     queue: bool = False            # this gate is about the queue itself
     busy: bool = False             # a task is running meanwhile
+    by_hand: bool = False          # the human did the work, and says whether it's done
 
 
 class Desk:

@@ -341,14 +341,18 @@ class Terminal:
         """One line from the human; None if the terminal is gone."""
         bar = BAR[gate.risk]
         if gate.queue:
-            hint = ["Enter to accept, or: ", ("2 1 3", "cyan"), " (new order) · ", ("move 3 1", "cyan"), " · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
+            hint = ["Hit Enter to accept, or: ", ("2 1 3", "cyan"), " (new order) · ", ("move 3 1", "cyan"), " · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
+        elif gate.by_hand:
+            hint = ["Type ", (gate.want, "bold")] if gate.want else ["Hit Enter"]
+            hint += [" when it's done, or ", "" if gate.want else "type ", ('"problem"', "cyan"), " for more options"]
         elif gate.want is None or (gate.options and not gate.want):
-            hint = ["Enter to go on · "] if gate.want == "" else []
+            hint = ["Hit Enter to go on, or: "] if gate.want == "" else []
             hint += [x for o in gate.options for x in ((o, "cyan"), " · ")] + [("?", "cyan")]
         elif gate.want:
-            hint = ["Type ", (gate.want, "bold"), " to go on, ", *[x for o in gate.options for x in ((o, "cyan"), f" {gate.options[o]}, ")], ("?", "cyan"), " for other commands"]
+            hint = ["Type ", (gate.want, "bold"), " to go on, ", *[x for o in gate.options for x in ((o, "cyan"), f" {gate.options[o]}, ")],
+                    'or "', ("?", "cyan"), '" for other commands']
         else:
-            hint = ["Enter to go on, ", ("?", "cyan"), " for other commands"]
+            hint = ['Hit Enter to go on, or type "', ("?", "cyan"), '" for other commands']
         prompt = "  ┗━━ "
         if self.con.color_system and not self.con.no_color:
             prompt = f"\001\033[{ANSI[bar]}m\002{prompt}\001\033[0m\002"

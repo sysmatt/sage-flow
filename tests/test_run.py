@@ -66,7 +66,7 @@ def test_failure_and_stop(session):
 
 
 def test_rehearsal(session):
-    s = session(THREE.replace("id: check,", "id: check, rehearse: {run: [echo, instead]},"), "--rehearse", "--targets", "a").send("", "").end()
+    s = session(THREE.replace("id: check,", "id: check, rehearse: {run: [echo, instead]},"), "--targets", "a", rehearse=True).send("", "").end()
     assert s.code == 0 and s.changed == [] and s.state["rehearsal"]
     assert "would run" in s.text and "Would need YES" in s.text and "| instead" in s.log
 

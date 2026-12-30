@@ -28,13 +28,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("flow", help="a name from the list, or a file")
     s = sub.add_parser("check", parents=[common], help="validate flows; runs nothing")
     s.add_argument("flow", nargs="+", help="names from the list, or files")
-    s = sub.add_parser("run", parents=[common], help="run a flow, or rehearse it")
-    s.add_argument("flow", help="a name from the list, or a file")
-    s.add_argument("--rehearse", action="store_true", help="only do what the flow allows in a rehearsal, show the rest")
-    s.add_argument("--targets", metavar="A,B,C", help="these targets, in this order")
-    s.add_argument("--limit", metavar="PATTERN", help="only these hosts of the flow's Ansible group")
-    s.add_argument("-e", "--var", action="append", default=[], metavar="KEY=VALUE", help="set one of the flow's variables")
-    s.add_argument("--syslog", choices=SYSLOG, help="what the system log gets: events, or full with all output")
+    for name, text in (("rehearse", "practice a flow: do only what it allows in a rehearsal, show the rest"),
+                       ("run", "run a flow for real")):
+        s = sub.add_parser(name, parents=[common], help=text)
+        s.add_argument("flow", help="a name from the list, or a file")
+        s.add_argument("--targets", metavar="A,B,C", help="these targets, in this order")
+        s.add_argument("--limit", metavar="PATTERN", help="only these hosts of the flow's Ansible group")
+        s.add_argument("-e", "--var", action="append", default=[], metavar="KEY=VALUE", help="set one of the flow's variables")
+        s.add_argument("--syslog", choices=SYSLOG, help="what the system log gets: events, or full with all output")
     s = sub.add_parser("resume", parents=[common], help="go on with an earlier run")
     s.add_argument("run", nargs="?", help="a name from 'runs'; by default the latest with work left")
     s.add_argument("-e", "--var", action="append", default=[], metavar="KEY=VALUE", help="change one of the flow's variables")
@@ -60,7 +61,7 @@ def cmd_run(args, con, err) -> int:
     locks = Locks(lock_names(flow, targets))
     record = Record.new(flow.name, flow.path, args.syslog or flow.syslog or cfg.syslog)
     term = Terminal(con, args.quiet)
-    engine = Engine(flow, targets, values, term, record, args.rehearse)
+    engine = Engine(flow, targets, values, term, record, args.command == "rehearse")
     engine.catalog, engine.held = cat, locks.names
     term.start(engine)
     if not cat.has(loaded):
@@ -196,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     con, err = screen.console(args.no_color), screen.console(args.no_color, stderr=True)
     try:
-        return {"list": cmd_list, "plan": cmd_plan, "show": cmd_plan, "resume": cmd_resume, "check": cmd_check, "run": cmd_run,
+        return {"list": cmd_list, "plan": cmd_plan, "show": cmd_plan, "check": cmd_check, "rehearse": cmd_run, "run": cmd_run, "resume": cmd_resume,
                 "runs": cmd_runs, "log": cmd_log}[args.command](args, con, err)
     except (CatalogError, TargetError, PlanError) as e:
         err.print("[bold red]✘[/] ", end="")

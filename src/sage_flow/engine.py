@@ -295,7 +295,7 @@ class Engine(Desk):
             self.note_task("passed", code=0, seconds=round(out.seconds, 1))
             return out
         if action.risk != "zero" and not run:
-            if self.confirm(action, ["There's no way back from here on."] if task.clears_backout else []) == "failed":
+            if self.confirm(action, ["There's no way back from here on."] if task.clears_backout else []) == "problem":
                 out = self.report(action, Outcome(1, 0.0, [], how="didn't work, as you said"))
                 self.note_task("failed", code=1, seconds=0)
                 return out
@@ -339,8 +339,7 @@ class Engine(Desk):
         if action.manual is not None:
             text += ["By hand:", *(f"  {x}" for x in action.manual.splitlines())]
             if action.until is None:
-                text.append("Confirm when it's done.")
-                options = {"failed": "it can't be done, or didn't work"}
+                options = {"problem": "it can't be done, or didn't work: shows what you can do next"}
             else:
                 text.append("Confirm before you start. sage-flow notices by itself when it's done.")
         elif action.other:
@@ -348,7 +347,8 @@ class Engine(Desk):
                         + (f": {action.other.description}" if action.other.description else "") + ".")
         return self.ask(Gate(f"{prefix}{action.title}{where}", action.risk, self.answer_for(action.risk, action.confirm),
                              [*text, *body], action.if_stopped, options,
-                             self.commands("skip", "stop") if prefix else self.commands(), action_text(action)))
+                             self.commands("skip", "stop") if prefix else self.commands(), action_text(action),
+                             by_hand=action.manual is not None and action.until is None))
 
     def perform(self, action: Action, on_run=None, run: str = "") -> Outcome:
         """on_run gets the name of the other flow's run, as soon as there is one."""
@@ -504,7 +504,7 @@ class Engine(Desk):
                         self.menu_wanted = False
                         if late:
                             alarm = time.monotonic() - start + action.timeout
-                        if choice in ("kill", "failed", "stop now", "skip"):
+                        if choice in ("kill", "problem", "stop now", "skip"):
                             stop = {"stop now": Stop(), "skip": Skip()}.get(choice)
                             command.kill()
                             killing = time.monotonic()
@@ -525,7 +525,7 @@ class Engine(Desk):
 
     def waiting_menu(self, action: Action, ended: threading.Event, late: bool, seconds: float) -> str:
         """Ctrl-C while the human has something to do. Nothing of ours is running, so stopping is immediate."""
-        options = {"wait": "close this menu", "failed": "it can't be done, or didn't work",
+        options = {"wait": "close this menu", "problem": "it can't be done, or didn't work: shows what you can do next",
                    "stop": "end the run here; it can be resumed"}
         if self.target is not None:
             options["skip"] = "leave this target, go to the next"

@@ -212,7 +212,8 @@ each:
           -e, "baseline={{ state_dir }}/baseline.json"]
 ```
 
-The `-e` options and the `_one` playbooks don't exist yet.
+This was the sketch. The real one is `sysmatt-deploy/flows/mikrotik-upgrade.yml`, with
+playbooks of its own.
 
 ### Task settings
 
@@ -255,7 +256,7 @@ Details **[proposed]**:
 
 - With `until`, a risk above `zero` is confirmed before the human starts. Without
   `until`, the risk can't be `zero`, since nobody would be asked whether it's done.
-- `failed` says that it can't be done or didn't work, and leads to the usual gate
+- `problem` says that it can't be done or didn't work, and leads to the usual gate
   after a failure. Without `until` it's a choice at the gate; while waiting, it's in
   the Ctrl-C menu, along with `stop` and `skip`.
 - The output of `until` is logged only when it differs from the try before.
@@ -442,7 +443,7 @@ Nothing prevents it across machines.
 
 ## Rehearsal
 
-**`sage-flow run` is the real thing.** `--rehearse` is an option, mainly for
+**`sage-flow run` is the real thing, `sage-flow rehearse` the practice run**, mainly for
 developing a flow. Flows are meant to be tested and trusted, and the gates and checks
 protect a real run. **[Matt]** (This reverses the handoff doc, where rehearsal was the
 default.)
@@ -547,7 +548,8 @@ spinner and symbols (`✔ ✘ ▲ ◌`), sage-vitals' brackets and colors.
 sage-flow list                    known flows, from all the known places
 sage-flow plan <flow>             its chain, risks and commands (also: show)
 sage-flow check <file>            validate
-sage-flow run <flow|file>         the real thing, or --rehearse
+sage-flow rehearse <flow|file>    practice, see Rehearsal; takes the same options as run
+sage-flow run <flow|file>         the real thing
     --targets a,b  --limit PATTERN  -e key=value  --syslog full
 sage-flow runs                    earlier runs and how they ended
 sage-flow resume [run]            the latest unfinished one by default
@@ -616,10 +618,8 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 4. Engine: chain, gates, queue, rehearsal, log and state, with fake flows: built
 5. Failures: retry, verify, backout, Ctrl-C, resume: built
 6. `manual`, `interactive`, handoff to another flow: built
-7. First real flow: the MikroTik upgrade, rehearsed on test1. In `sysmatt-deploy`
-   that needs playbooks that upgrade or reboot one router without questions, a
-   status check that can fail when a router isn't current, a baseline saved to and
-   read from a file, and short output from the checks
+7. First real flow: the MikroTik upgrade, `flows/mikrotik-upgrade.yml` in
+   `sysmatt-deploy`: written, still to be rehearsed on test1
 8. A role that installs it, like `deploy_pew`
 
 ## Open questions
@@ -648,3 +648,6 @@ None right now.
 | 2026-12-29 | `plan` shows the whole flow, at every gate and on the command line |
 | 2026-12-29 | The screen looks like the mock-up |
 | 2026-12-29 | Runs also go to the system log; whether with full output is configurable |
+| 2026-12-29 | `rehearse` is a command next to `plan` and `run`, not an option: you choose before naming the flow |
+| 2026-12-29 | `problem` is the answer when a job by hand can't be done or didn't work |
+| 2026-12-29 | What a flow calls is named `sage-flow-<subject>-<step>`, `.yml` or `.sh`; flow files have no prefix |

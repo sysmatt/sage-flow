@@ -23,11 +23,11 @@ each:
 def test_by_hand(session):
     s = session(HAND % ("medium", "")).send("", "", "yes").end()
     assert s.code == 0 and (s.tmp / "checked").exists()
-    assert "Plug in a." in s.text and "Confirm when it's done" in s.text and "Enter alone isn't enough" in s.text
+    assert "Plug in a." in s.text and "Type yes when it's done, or \"problem\" for more options" in s.text and "Enter alone isn't enough" in s.text
 
 
 def test_by_hand_that_does_not_work(session):
-    s = session(HAND % ("low", "")).send("", "failed", "retry", "failed", "backout", "yes").end()
+    s = session(HAND % ("low", "")).send("", "problem", "retry", "problem", "backout", "yes").end()
     assert s.code == 1 and s.state["targets"] == {"a": "backed out"} and not (s.tmp / "checked").exists()
     assert "didn't work, as you said" in s.log
 
@@ -70,8 +70,8 @@ def test_stop_while_a_change_is_half_done(session):
     assert "how it ended is unknown" in s.text
 
 
-def test_failed_while_waiting(session):
-    s = waiting(session, "zero", "failed", "skip", "yes").end()
+def test_problem_while_waiting(session):
+    s = waiting(session, "zero", "problem", "skip", "yes").end()
     assert s.code == 1 and s.state["targets"] == {"a": "failed"}
 
 
@@ -181,9 +181,10 @@ each:
 @pytest.fixture
 def nested(session, tmp_path):
     def start(*options, inner=INNER, outer=OUTER, **kw):
-        if not kw:
+        resume = kw.get("resume")
+        if not resume:
             (tmp_path / "inner.yml").write_text(inner)
-        return session(None if kw else outer, *options, **kw)
+        return session(None if resume else outer, *options, **kw)
     return start
 
 
@@ -208,7 +209,7 @@ def test_the_plan_shows_the_other_flow(nested):
 
 def test_handoff_is_rehearsed_too(nested):
     inner = INNER.replace("risk: low, rehearse: run", "risk: low")
-    s = nested("--rehearse", "--targets", "a", inner=inner).send("", "yes", "").end()
+    s = nested("--targets", "a", inner=inner, rehearse=True).send("", "yes", "").end()
     assert s.code == 0 and s.changed == [] and state(s, "inner")[0]["rehearsal"] is True
 
 

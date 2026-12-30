@@ -13,12 +13,12 @@ import pytest
 
 SRC = Path(__file__).parent.parent / "src"
 # A question: its last line, then the prompt (which readline may draw twice).
-PROMPT = re.compile(r"(?:for other commands| · \?)\n[^\n]*┗━━ ")
+PROMPT = re.compile(r"(?:for other commands|for more options| · \?)\n[^\n]*┗━━ ")
 
 class Session:
     """Answers each prompt with the next of `answers`, then collects what's left."""
 
-    def __init__(self, tmp, flow, *options, resume=False):
+    def __init__(self, tmp, flow, *options, resume=False, rehearse=False):
         self.tmp = tmp
         if flow:
             (tmp / "f.yml").write_text(flow)
@@ -31,7 +31,7 @@ class Session:
         env.pop("NO_COLOR", None)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.execve(sys.executable, [sys.executable, "-m", "sage_flow", *(["resume"] if resume else ["run", str(tmp / "f.yml")]), *options], env)
+            os.execve(sys.executable, [sys.executable, "-m", "sage_flow", *(["resume"] if resume else ["rehearse" if rehearse else "run", str(tmp / "f.yml")]), *options], env)
         self.raw, self.entries, self.code = "", [], None
 
     def pump(self, seconds):
