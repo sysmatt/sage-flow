@@ -1,6 +1,6 @@
 # A pretend move of a service to its spare server. Shows a flow without targets,
-# a global backout, a point of no return, a job for the human, and a variable
-# that has to be given.
+# a global backout, a point of no return, a command that asks something itself, a
+# job for the human, and a variable that has to be given.
 name: example-server-move
 description: Pretend to move a service to its spare server
 
@@ -32,6 +32,15 @@ each:
     risk: zero
     run: [bin/fake-task, no answer]
 
+  - id: unlock
+    title: Unlock the backup
+    risk: zero
+    interactive: true          # it has the terminal; hidden typing isn't logged
+    run: |
+      read -rsp "Passphrase of the backup (anything will do): " passphrase; echo
+      test -n "$passphrase"
+      echo "unlocked"
+
   - id: start-new
     title: Start the new server
     risk: medium
@@ -52,9 +61,13 @@ each:
     risk: extreme
     confirm: "{{ new_server }}"
     backout: none
-    manual: Point the DNS name at {{ new_server }}.
+    manual: |
+      Point the DNS name at {{ new_server }}. To pretend, in another terminal:
+      touch {{ state_dir | quote }}/dns-moved
     if_stopped: both servers are up, and clients still go to the old one.
-    until: [bin/fake-task, looking up the name]
+    until: |
+      echo "looking up the name"
+      test -e {{ state_dir | quote }}/dns-moved
 
   - id: clients
     title: Clients arrive

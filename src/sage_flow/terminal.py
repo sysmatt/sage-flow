@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import select
 import signal
 import sys
 import termios
 import threading
 import time
+import tty
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -17,7 +19,7 @@ from rich.text import Text
 
 from sage_flow.engine import TaskEnded
 from sage_flow.model import Action
-from sage_flow.screen import RISK_STYLE, flow_plan
+from sage_flow.screen import RISK_STYLE, flow_plan, problems, show_diff
 
 try:
     import readline
@@ -32,6 +34,8 @@ SYMBOL = {"queued": ("◌", "dim"), "running": ("⠹", "cyan"), "completed": ("�
 BAR = {"zero": "green", "low": "cyan", "medium": "yellow", "high": "red", "extreme": "red"}
 ANSI = {"cyan": 36, "yellow": 33, "red": 31, "green": 32}
 MAX_WIDTH = 110
+MENU_KEY = b"\x1d"          # Ctrl-], as in telnet and virsh
+END_OF_INPUT = b"\x04"      # Ctrl-D
 
 
 def clock(seconds: float) -> str:
@@ -40,8 +44,14 @@ def clock(seconds: float) -> str:
 
 
 class Terminal:
-    def __init__(self, con: Console, log: str, quiet: bool = False):
-        self.con, self.log, self.quiet = con, log, quiet
+    def __init__(self, con: Console, quiet: bool = False):
+        self.con, self.quiet = con, quiet
+        self.owner = None          # an interactive one that has the terminal right now
+        self.held = bytearray()      # what it printed while a menu was open
+        self.at_start = True         # its last output ended a line
+        self.gone = False            # nobody can type any more
+        self.told = 0.0              # when the command was last told so
+        self.writing = threading.Lock()
         self.live: Live | None = None
         self.drawn = 0.0
         self.saved = None            # the terminal's settings while typing is hidden
@@ -57,6 +67,7 @@ class Terminal:
         """The terminal is gone: go on without drawing, so that a task can finish."""
         self.con.file = open(os.devnull, "w")
         self.live = None
+        self.gone = True
 
     # --- pieces ---
 
@@ -89,7 +100,13 @@ class Terminal:
     def start(self, engine):
         mode = (" REHEARSAL ", "black on yellow") if engine.rehearsal else (" REAL RUN ", "bold white on red")
         self.line("\n ", ("sage-flow", "bold cyan"), "  ", (engine.flow.name, "bold"), "  ", mode, "  ", engine.flow.description)
-        self.line((f" Log: {self.log}\n", "dim"))
+        if engine.parent:
+            self.line((f" Part of {engine.parent}", "dim"))
+        self.line((f" Log: {engine.record.dir / 'log.txt'}\n", "dim"))
+
+    def back(self, engine):
+        """Another flow is over, and this one goes on."""
+        self.line(" Back in ", (engine.flow.name, "bold"), (f": {engine.target}" if engine.target else "", "bold cyan"), "\n")
 
     def target(self, engine, target, number, total):
         self.con.print()
@@ -110,7 +127,7 @@ class Terminal:
         self.line(" ", ({"finished": "Finished", "failed": "Failed"}.get(result, "Stopped"), style),
                   (" (rehearsal)", "yellow") if engine.rehearsal else "")
         self.status(engine)
-        self.line((f"   Log: {self.log}\n", "dim"))
+        self.line((f"   Log: {engine.record.dir / 'log.txt'}\n", "dim"))
 
     # --- tasks ---
 
@@ -127,13 +144,89 @@ class Terminal:
     @contextlib.contextmanager
     def paused(self):
         """No footer while the menu is open. The task runs on."""
-        self._footer_off()
-        self.menu = True
+        with self.writing:
+            self.menu = True
+        self._raw_off() if self.owner else self._footer_off()
         try:
             yield
         finally:
-            self.menu = False
-            self._footer_on()
+            if self.owner:
+                self._raw_on()
+            else:
+                self._footer_on()
+            with self.writing:
+                self.menu = False
+                self._write(bytes(self.held))
+                self.held.clear()
+
+    # --- a command that has the terminal ---
+
+    @contextlib.contextmanager
+    def handed_over(self, command):
+        self.line("  ", ("┄┄ ", "cyan"), "The command has the terminal now. ", ("Ctrl-]", "cyan"), " opens the menu")
+        self.ended, self.at_start, self.owner = False, True, command
+        self._raw_on()
+        try:
+            yield
+        finally:
+            self._raw_off()
+            self.owner = None
+
+    def _raw_on(self):
+        """Every key goes to the command, Ctrl-C too."""
+        try:
+            self.saved = termios.tcgetattr(sys.stdin)
+            tty.setraw(sys.stdin, termios.TCSAFLUSH)
+        except (termios.error, OSError, ValueError):
+            self.saved = None
+
+    def _raw_off(self):
+        """It may have ended, or been interrupted, in the middle of a line or in color."""
+        with self.writing:
+            self._write((b"" if self.at_start else b"\r\n") + (b"" if self.con.no_color else b"\x1b[0m\x1b[?25h"))
+            self.at_start = True
+        if self.saved is not None:
+            with contextlib.suppress(termios.error, OSError):
+                termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.saved)
+            self.saved = None
+
+    def direct(self, data: bytes):
+        """What the command prints, from its own thread."""
+        with self.writing:
+            if self.menu:
+                self.held += data
+            else:
+                self._write(data)
+                self.at_start = data.endswith(b"\n")
+
+    def _write(self, data: bytes):
+        with contextlib.suppress(OSError, ValueError):
+            self.con.file.flush()
+            fd = self.con.file.fileno()
+            while data:
+                data = data[os.write(fd, data):]
+
+    def relay(self, command) -> bool:
+        """Pass on what's typed, for a tenth of a second. True if the menu was asked for."""
+        with contextlib.suppress(OSError):
+            command.resize(*os.get_terminal_size(sys.stdin.fileno()))
+        if self.gone:
+            # Hidden behind a lost connection it could wait for an answer forever.
+            time.sleep(0.1)
+            if time.monotonic() - self.told > 1:
+                self.told = time.monotonic()
+                command.send(END_OF_INPUT)
+            return False
+        data = b""
+        try:
+            if select.select([sys.stdin], [], [], 0.1)[0]:
+                data = os.read(sys.stdin.fileno(), 4096)
+                self.gone = not data
+        except OSError:
+            self.gone = True
+        keys, menu, _ = data.partition(MENU_KEY)
+        command.send(keys)
+        return bool(menu)
 
     def _footer_on(self):
         """Hides typing too: it would end up in the middle of the footer."""
@@ -200,15 +293,30 @@ class Terminal:
             self.con.print(self.row(Text.assemble("  ", ("✔", "bold green"), f" {action.title:<15} ", head), clock(out.seconds)))
             if action.show_output and not self.quiet:
                 self.block(lines)
+        elif out.stop:       # by the human, so nothing went wrong
+            self.con.print(self.row(Text.assemble("  ", ("■", "yellow"), f" {action.title:<15} ", out.text), clock(out.seconds)))
         else:
             self.con.print(self.row(Text.assemble("  ", ("✘", "bold red"), f" {action.title:<15} ", out.text), clock(out.seconds)))
             if len(lines) > 15:
                 self.block([f"({len(lines) - 15} earlier lines are in the log)"], "red")
             self.block(lines[-15:], "red")
 
+    def instructions(self, action: Action):
+        """Something for the human to do. It goes on by itself when it's done."""
+        self.line("\n  ", ("┏━━ ", "cyan"), ("By hand: ", "cyan"), (action.title, "bold"))
+        for x in [*action.ask.splitlines(), *action.manual.splitlines()]:
+            self.line("  ", ("┃ ", "cyan"), x)
+        self.line("  ", ("┗━━ ", "cyan"), ("Goes on by itself when it's done", "dim"))
+
+    def diff(self, lines: list[str]):
+        show_diff(self.con, lines)
+
+    def problems(self, loaded):
+        problems(self.con, loaded)
+
     def would_run(self, action: Action, shown: str):
         self.con.print(self.row(Text.assemble("  ", ("·", "yellow"), f" {action.title:<15} ",
-                                              ("would run: ", "yellow"), " ".join(shown.split())), "not run"))
+                                              ("would run: " if action.run is not None else "would do: ", "yellow"), " ".join(shown.split())), "not run"))
 
     def kept(self, task):
         self.con.print(self.row(Text.assemble("  ", ("✔", "green"), f" {task.title:<15} ", ("kept from the first attempt", "dim")), "not run"))
@@ -293,7 +401,7 @@ class Terminal:
         if engine.target:
             known |= {"target": engine.target, "state_dir": str(engine.record.state_dir(engine.target))}
         look = {"passed": ("✔", "bold green"), "verified": ("✔", "yellow"), "shown": ("·", "yellow"), "running": ("⠹", "cyan"),
-                "failed": ("✘", "bold red"), "killed": ("✘", "bold red"), "unknown": ("?", "bold yellow")}
+                "failed": ("✘", "bold red"), "killed": ("✘", "bold red"), "unknown": ("?", "bold yellow"), "stopped": ("■", "yellow")}
         marks = {i: look[d["state"]] for i, d in done.items()}
         if engine.task and engine.task.id not in marks:
             marks[engine.task.id] = ("▶", "bold cyan")
@@ -306,7 +414,7 @@ class Terminal:
             self.line("     ", (f"{k:<14}", "cyan"), v)
 
     def command(self, text: str):
-        self.line("     ", ("$ ", "dim"), text.replace("\n", "\n       ") or "(this isn't about one command)")
+        self.line("     ", text.replace("\n", "\n     ") or "(this isn't about one command)")
 
     def output(self, lines: list[str]):
         self.block(lines)

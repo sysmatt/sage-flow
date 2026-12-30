@@ -34,7 +34,8 @@ def past_runs(con: Console, runs: list) -> None:
         sym, style = {"finished": ("✔", "green"), "failed": ("✘", "bold red"), "stopped": ("■", "yellow")}.get(result, ("?", "yellow"))
         states = list((s.get("targets") or {}).values())
         counts = ", ".join(f"{states.count(x)} {x}" for x in dict.fromkeys(states))
-        table.add_row(Text(sym, style), Text(d.name), Text(result + (" (rehearsal)" if s.get("rehearsal") else ""), style), counts)
+        name = Text.assemble(d.name, (f"\n  part of {s['parent']}" if s.get("parent") else "", "dim"))
+        table.add_row(Text(sym, style), name, Text(result + (" (rehearsal)" if s.get("rehearsal") else ""), style), counts)
     con.print(table, soft_wrap=False)
 
 
@@ -120,6 +121,26 @@ def _task(con: Console, n: int, t: Task, values: dict, mark: tuple[str, str]) ->
         _action(con, t.backout, values, Text("      ↩ Backout from here on: ", "bold"), pad=8)
 
 
+def _other(con: Console, a: Action, values: dict, pad: int) -> None:
+    """What the flow that's handed over to does, further in."""
+    flow, sp = a.other, " " * pad
+    theirs = {**flow.vars, **{k: render(v, values) for k, v in a.pass_vars.items()}, "state_dir": "<state_dir>"}
+    # The same rule as Engine.hand_over: it gets our target, or uses its own.
+    ours = "target" in values and flow.takes_targets
+    theirs["target"] = values["target"] if ours else "<target>"
+    theirs["targets"] = [theirs["target"]] if ours else flow.targets or ["<target>"]
+    if flow.takes_targets and not ours:
+        con.print(Text.assemble(sp, ("  targets: ", "dim"), targets_text(flow)))
+    if flow.backout:
+        _action(con, flow.backout, theirs, Text(f"{sp}  ↩ Backout: ", "bold"), pad + 5)
+    for n, t in enumerate(flow.tasks, 1):
+        _action(con, t, theirs, Text(f"{sp}  {n:>2}  ", "dim"), pad + 6)
+        if t.clears_backout:
+            con.print(f"{sp}      [yellow]No way back from here on[/]")
+        elif t.backout:
+            _action(con, t.backout, theirs, Text(f"{sp}      ↩ Backout from here on: ", "bold"), pad + 8)
+
+
 def _action(con: Console, a: Action, values: dict, lead: Text, pad: int = 6) -> None:
     sp = " " * pad
     answer = {"zero": "runs without asking", "low": "Enter"}.get(a.risk) or \
@@ -131,7 +152,9 @@ def _action(con: Console, a: Action, values: dict, lead: Text, pad: int = 6) -> 
     elif a.flow is not None:
         extra = "".join(f" {k}={render(v, values)}" for k, v in a.pass_vars.items())
         con.print(Text.assemble(sp, ("→ flow ", "dim"), a.flow, extra))
+        if a.other:
+            _other(con, a, values, pad)
     else:
         con.print(Text.assemble(sp, ("by hand: ", "dim"), render(a.manual or "", values).replace("\n", f"\n{sp}")))
         if a.until is not None:
-            con.print(Text.assemble(sp, ("done when: ", "dim"), command_text(render_command(a.until, values))))
+            con.print(Text.assemble(sp, ("done when: ", "dim"), command_text(render_command(a.until, values)).replace("\n", f"\n{sp}  ")))

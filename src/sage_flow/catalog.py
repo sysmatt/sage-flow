@@ -65,6 +65,7 @@ def _absolute(text: str, path: Path, key: str) -> Path:
 
 class Catalog:
     def __init__(self, cfg: Config):
+        self.cfg = cfg
         self.missing = [d for d in cfg.flow_paths[1:] if not d.is_dir()]
         self.entries: list[Loaded] = []
         seen = set()
@@ -97,8 +98,26 @@ class Catalog:
         return found[0]
 
 
+def variables(flow: Flow, given: list[str], earlier: dict | None = None) -> dict[str, str]:
+    """The flow's own, then those of the run being resumed, then the given KEY=VALUE."""
+    values = {k: (earlier or {}).get(k, v) for k, v in flow.vars.items()}
+    for item in given:
+        k, eq, v = item.partition("=")
+        if not eq:
+            raise CatalogError(f"-e {item}: has to be KEY=VALUE")
+        if k not in values:
+            raise CatalogError(f"-e {item}: {flow.name} has no variable '{k}'"
+                               + (f", only {', '.join(values)}" if values else ""))
+        values[k] = v
+    missing = [k for k, v in values.items() if v is None]
+    if missing:
+        raise CatalogError(f"{flow.name} needs " + " ".join(f"-e {k}=..." for k in missing))
+    return values
+
+
 def check_handoffs(loaded: Loaded, catalog: Catalog) -> None:
-    """Follow every handoff: the other flow has to exist, be valid and not lead back."""
+    """Follow every handoff: the other flow has to exist, be valid and not lead back.
+    Leaves each one that's found in its action, so that it's looked up only once."""
     if loaded.flow:
         _follow(loaded.flow, [loaded.flow], catalog, loaded.problems)
         if loaded.errors:
@@ -151,4 +170,5 @@ def _follow(flow: Flow, trail: list[Flow], catalog: Catalog, problems: list[Prob
             names = " → ".join([f.name for f in trail] + [other.flow.name])
             problems.append(Problem(where, f"goes round in circles: {names}"))
             continue
+        action.other = other.flow
         _follow(other.flow, trail + [other.flow], catalog, problems)

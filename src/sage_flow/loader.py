@@ -286,6 +286,8 @@ class _Reader:
             a["until"] = self.command(d["until"], where, "until")
             if "manual" not in d:
                 self.error(where, "'until' only goes with 'manual'")
+        elif "manual" in d and d.get("risk", risk) == "zero":
+            self.error(where, "'manual' needs risk low or higher, or an 'until': nobody would be asked whether it's done")
         if "with" in d:
             if "flow" not in d:
                 self.error(where, "'with' only goes with 'flow'")
@@ -300,6 +302,8 @@ class _Reader:
             if d["output"] not in ("show", "log"):
                 self.error(where, "'output' has to be show or log")
             a["show_output"] = d["output"] == "show"
+        if a["interactive"] and a.get("show_output"):
+            self.error(where, "what an 'interactive' command prints is always on screen: leave out 'output'")
         if a["sensitive"] and a.get("show_output"):
             self.error(where, "'sensitive' output can't be shown")
         if "confirm" in d:
@@ -313,7 +317,7 @@ class _Reader:
     def rehearse(self, d, where, action):
         v = d.get("rehearse", "show")
         if v in ("show", "run"):
-            if v == "run" and action.risk != "zero":
+            if v == "run" and action.risk != "zero" and action.flow is None:     # another flow is rehearsed too
                 self.warn(where, f"a rehearsal really runs this, and its risk is {action.risk}")
             return v
         if not isinstance(v, dict):
@@ -361,7 +365,7 @@ class _Reader:
                 return None
             if "target" in values and not flow.uses_target:
                 try:
-                    render(text, {k: v for k, v in values.items() if k not in ("target", "state_dir")})
+                    render(text, {k: v for k, v in values.items() if k != "target"})
                 except TemplateError:
                     flow.uses_target = True
             return out
@@ -404,5 +408,5 @@ class _Reader:
         for phase in PHASES:
             tasks = flow.phase(phase)
             for t, following in zip(tasks, tasks[1:] + [None]):
-                if t.kind == "run" and t.risk not in ("zero", "low") and not (following and following.risk == "zero"):
+                if (t.kind == "run" or (t.kind == "manual" and t.until is None)) and t.risk not in ("zero", "low") and not (following and following.risk == "zero"):
                     self.warn(f"{phase} › {t.id}", "no zero-risk check follows: nothing verifies this change")

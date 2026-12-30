@@ -8,11 +8,11 @@ import signal
 import sys
 
 from sage_flow import resume, screen
-from sage_flow.catalog import Catalog, CatalogError, check_handoffs, read_config
+from sage_flow.catalog import Catalog, CatalogError, check_handoffs, read_config, variables
 from sage_flow.engine import Engine, PlanError
-from sage_flow.gates import Gate, Interrupted, Stop
-from sage_flow.model import SYSLOG, Flow
-from sage_flow.record import Locked, Locks, Record, past_runs
+from sage_flow.gates import Interrupted, Stop
+from sage_flow.model import SYSLOG
+from sage_flow.record import Locked, Locks, Record, lock_names, past_runs
 from sage_flow.targets import TargetError, resolve
 from sage_flow.terminal import Terminal
 
@@ -54,14 +54,14 @@ def cmd_run(args, con, err) -> int:
     if flow is None:
         screen.verdict(err, loaded)
         return 2
-    not_yet(flow)
     values = variables(flow, args.var)
     targets = resolve(flow, args.targets, args.limit, cfg.ansible_config)
     need_terminal()
-    locks = lock(flow, targets)
+    locks = Locks(lock_names(flow, targets))
     record = Record.new(flow.name, flow.path, args.syslog or flow.syslog or cfg.syslog)
-    term = Terminal(con, str(record.dir / "log.txt"), args.quiet)
+    term = Terminal(con, args.quiet)
     engine = Engine(flow, targets, values, term, record, args.rehearse)
+    engine.catalog, engine.held = cat, locks.names
     term.start(engine)
     if not cat.has(loaded):
         term.warn("This flow isn't from the catalog. Read what it does first:\n")
@@ -75,30 +75,15 @@ def cmd_resume(args, con, err) -> int:
     cfg = read_config()
     cat = Catalog(cfg)
     need_terminal()
-    folder, state = resume.find(args.run)
-    old, new, diff = resume.flows(folder, state, cat)
-    flow = old.flow or (new.flow if new else None)
-    if flow is None:
-        screen.verdict(err, new or old)
-        return 2
-    locks = lock(flow, list(state["targets"]))
-    state = resume.find(folder.name)[1]        # nobody else can change it any more
-    record = Record(folder, flow.name, args.syslog or flow.syslog or cfg.syslog)
-    term = Terminal(con, str(record.dir / "log.txt"), args.quiet)
-    engine = Engine(flow, [], {}, term, record, state["rehearsal"])
-    resume.restore(engine, state)
+    folder, _ = resume.find(args.run)
+    term = Terminal(con, args.quiet)
+    engine, locks, choose = resume.reopen(folder.name, cat, term, given=args.var, syslog=args.syslog)
     signals(engine, term)
     term.start(engine)
     try:
-        if new is not None:
-            flow = choose_flow(engine, term, con, old, new, diff)
-        not_yet(flow)
-        engine.flow = flow
-        engine.values |= variables(flow, args.var, state["values"])
-        if flow is not old.flow:
-            record.replace_flow(flow.path)
+        choose()
     except (Stop, CatalogError) as e:
-        record.close()
+        engine.record.close()
         locks.release()
         if isinstance(e, Stop):
             return 3
@@ -106,35 +91,9 @@ def cmd_resume(args, con, err) -> int:
     return operate(engine, term, locks)
 
 
-def choose_flow(engine: Engine, term, con, old, new, diff: list[str]) -> Flow:
-    """The flow file changed since the run started, maybe to fix what failed."""
-    screen.show_diff(con, diff)
-    body, options = [f"File: {new.path}"], {}
-    if new.flow:
-        options["new"] = "go on with the file as it is now"
-    else:
-        screen.problems(con, new)
-        body.append("The new version has errors, so it can't be used yet.")
-    if old.flow:
-        options["old"] = "go on with the flow as it was in this run"
-    options["stop"] = "do nothing"
-    choice = engine.ask(Gate("The flow file has changed since this run started", "medium", None, body, badge=False,
-                             options=options, commands=["note TEXT"]))
-    if choice == "stop":
-        raise Stop
-    return new.flow if choice == "new" else old.flow
-
-
 def need_terminal() -> None:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise CatalogError("a run needs a terminal: a human always operates it")
-
-
-def lock(flow: Flow, targets: list[str]) -> Locks:
-    try:
-        return Locks([f"target {t}" for t in targets] or [f"flow {flow.name}"])
-    except Locked as e:
-        raise CatalogError(f"{e} is being worked on by another run") from None
 
 
 def operate(engine: Engine, term, locks: Locks) -> int:
@@ -150,49 +109,29 @@ def operate(engine: Engine, term, locks: Locks) -> int:
 def signals(engine: Engine, term) -> None:
     """A task is never interrupted. Ctrl-C opens a menu; the rest stops the run when it has ended."""
     def interrupt(*_):
-        if not engine.running:
+        at_work = engine.chain_of_runs()[-1]
+        if not at_work.running:
             raise KeyboardInterrupt
-        engine.menu_wanted = True
+        at_work.menu_wanted = True
+
+    def end(why: Interrupted):
+        for e in engine.chain_of_runs():
+            e.stop_after = why
 
     def hangup(*_):
         term.lost()
-        engine.stop_after = Interrupted("the terminal is gone")
+        end(Interrupted("the terminal is gone"))
 
     def terminate(*_):
         why = Interrupted("sage-flow was told to end")
-        if not engine.running:
+        end(why)
+        if not engine.chain_of_runs()[-1].running:
             raise why
-        engine.stop_after = why
 
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGHUP, hangup)
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGUSR1, term.on_task_ended)
-
-
-def not_yet(flow: Flow) -> None:
-    for t in flow.tasks:
-        for a in (t, t.rehearse):
-            if not isinstance(a, str) and (a.kind != "run" or a.interactive):
-                what = "interactive tasks" if a.kind == "run" else f"'{a.kind}' tasks"
-                raise CatalogError(f"{t.phase} › {t.id}: sage-flow can't run {what} yet")
-
-
-def variables(flow: Flow, given: list[str], earlier: dict | None = None) -> dict[str, str]:
-    """The flow's own, then those of the run being resumed, then -e."""
-    values = {k: (earlier or {}).get(k, v) for k, v in flow.vars.items()}
-    for item in given:
-        k, eq, v = item.partition("=")
-        if not eq:
-            raise CatalogError(f"-e {item}: has to be KEY=VALUE")
-        if k not in values:
-            raise CatalogError(f"-e {item}: {flow.name} has no variable '{k}'"
-                               + (f", only {', '.join(values)}" if values else ""))
-        values[k] = v
-    missing = [k for k, v in values.items() if v is None]
-    if missing:
-        raise CatalogError(f"{flow.name} needs " + " ".join(f"-e {k}=..." for k in missing))
-    return values
 
 
 def cmd_runs(args, con, err) -> int:
@@ -205,8 +144,7 @@ def cmd_runs(args, con, err) -> int:
 
 
 def cmd_log(args, con, err) -> int:
-    runs = [d for d, _ in past_runs()]
-    found = [d for d in runs if d.name == args.run] if args.run else runs[:1]
+    found = [d for d, state in past_runs() if (d.name == args.run if args.run else not state.get("parent"))][:1]
     if not found:
         raise CatalogError(f"no run called '{args.run}'. sage-flow runs lists them" if args.run else "no runs yet")
     with open(found[0] / "log.txt", encoding="utf-8") as f:
@@ -263,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
     except (CatalogError, TargetError, PlanError) as e:
         err.print("[bold red]✘[/] ", end="")
         err.print(str(e), markup=False)
+        return 2
+    except Locked as e:
+        err.print("[bold red]✘[/] ", end="")
+        err.print(f"{e} is being worked on by another run", markup=False)
         return 2
     except KeyboardInterrupt:
         return 130

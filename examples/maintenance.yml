@@ -1,0 +1,24 @@
+# A pretend maintenance window. Shows a job for the human that only they can
+# confirm, and a handoff to another flow with a run and questions of its own.
+name: example-maintenance
+description: Pretend to move a service in a maintenance window
+
+each:
+  - id: announce
+    title: Announce it
+    risk: low
+    manual: Tell everyone that the service goes down for a while.
+    if_stopped: nothing was changed.
+
+  - id: move
+    title: Move the service
+    risk: medium
+    if_stopped: nothing was changed, but it was announced.
+    flow: ./server-move.yml
+    with: { new_server: spare1 }
+    rehearse: run              # rehearses the other flow
+
+  - id: all-clear
+    title: Service answers
+    risk: zero
+    run: [bin/fake-task, it answers]

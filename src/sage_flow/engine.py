@@ -15,11 +15,14 @@ import traceback
 from collections import deque
 from dataclasses import dataclass
 
-from sage_flow.gates import TAKEN, Desk, Gate, Interrupted, Skip, Stop
-from sage_flow.model import Action, Task, riskier
-from sage_flow.process import Command
-from sage_flow.record import ERR, NOTICE, WARNING
-from sage_flow.template import TemplateError, command_text, render, render_command
+from sage_flow.catalog import Catalog, CatalogError
+from sage_flow.gates import TAKEN, Desk, Gate, Interrupted, NeedsHuman, Skip, Stop
+from sage_flow.model import Action, Flow, Task, riskier
+from sage_flow.process import Command, Interactive, Until
+from sage_flow.record import (ERR, NOTICE, WARNING, Locked, Locks, Record, lock_names, read_state,
+                              run_folder, unfinished)
+from sage_flow.targets import TargetError, resolve
+from sage_flow.template import TemplateError, action_text, command_text, render, render_command
 
 KEEP = 5000        # lines of the last task's output kept for "output"
 KILL_AFTER = 10    # seconds between asking a killed task to end and forcing it
@@ -41,6 +44,9 @@ class Outcome:
     seconds: float
     lines: list[str]
     killed: bool = False
+    how: str = ""                 # in place of "failed, exit code 1"
+    stop: Exception | None = None      # the human ended more than this task: Stop or Skip
+    run: str = ""                 # the other flow's run, after a handoff
 
     @property
     def ok(self) -> bool:
@@ -48,7 +54,7 @@ class Outcome:
 
     @property
     def text(self) -> str:
-        return "passed" if self.ok else "killed" if self.killed else f"failed, exit code {self.code}"
+        return "passed" if self.ok else self.how if self.how else "killed" if self.killed else f"failed, exit code {self.code}"
 
 
 class Engine(Desk):
@@ -60,13 +66,22 @@ class Engine(Desk):
         self.once = ""                          # "backed out" and so on, for a flow without targets
         self.before_start = None                # a resumed run asks where to go on first
         self.started = _now()
+        self.why: Stop | None = None            # what ended the run early
+        self.catalog: Catalog | None = None     # for handoffs
+        self.held: set[str] = set()             # names locked by this run and those above it
+        self.parent = ""                        # the run that handed over to this one
+        self.child: Engine | None = None        # the one this run has handed over to
+
+    def chain_of_runs(self) -> list[Engine]:
+        """This one, and those it has handed over to. The last one is at work."""
+        return [self, *(self.child.chain_of_runs() if self.child else [])]
 
     # --- the run ---
 
     def run(self) -> str:
         """"finished", "failed" or "stopped"."""
         self.log("run_start", ("RESUMED: " if self.before_start else "") + ("REHEARSAL" if self.rehearsal else "REAL RUN")
-                 + f" of {self.flow.path}, log in {self.record.dir}",
+                 + f" of {self.flow.path}, log in {self.record.dir}" + (f", part of {self.parent}" if self.parent else ""),
                  priority=NOTICE, rehearsal=self.rehearsal, vars=dict(self.values), cwd=str(self.flow.workdir))
         self.save()
         try:
@@ -79,7 +94,7 @@ class Engine(Desk):
             bad = self.once in BAD or any(s in BAD for s in self.states.values())
             result = "failed" if bad else "finished"
         except Stop as e:
-            result = "stopped"
+            result, self.why = "stopped", e
             if self.target is not None and self.states[self.target] == "running":
                 self.set_state(self.target, "stopped")
             if str(e):
@@ -104,6 +119,8 @@ class Engine(Desk):
         return result
 
     def first_gate(self):
+        if self.parent and len(self.queue.todo) < 2 and not self.queue.dropped:
+            return          # the handoff itself was the question
         if self.queue.todo or (self.states and not self.before_start):
             self.queue_gate("Queue", first=True)
         elif not self.before_start:
@@ -112,13 +129,23 @@ class Engine(Desk):
 
     def prepare(self):
         """Work out everything for every target now, while nothing has been done."""
-        for t in self.flow.tasks:
-            for target in ([*self.queue.todo, *self.queue.dropped] or [None]) if t.phase == "each" else [None]:
-                for a in (t, t.rehearse, t.backout, self.flow.backout if t.phase == "each" else None):
-                    if isinstance(a, Action):
-                        self.fill(a, self.values_for(t.phase, target), t.id)
-                        if isinstance(a.rehearse, Action):
-                            self.fill(a.rehearse, self.values_for(t.phase, target), t.id)
+        self.work_out(self.flow, [*self.queue.todo, *self.queue.dropped], self.values)
+
+    def work_out(self, flow: Flow, targets: list[str], values: dict, trail: str = ""):
+        """Also what other flows will do, as far as it's known already."""
+        for t in flow.tasks:
+            for target in (targets or [None]) if t.phase == "each" else [None]:
+                known = self.values_for(t.phase, target, values)
+                for main in (t, t.backout, flow.backout if t.phase == "each" else None):
+                    for a in (main, main.rehearse) if main else ():
+                        if not isinstance(a, Action):
+                            continue
+                        full = self.fill(a, known, trail + t.id)
+                        if other := full.other:
+                            theirs = [target] if target is not None and other.takes_targets else \
+                                other.targets or (["<target>"] if other.group else [])
+                            self.work_out(other, theirs, {**other.vars, **full.pass_vars, "targets": theirs},
+                                          f"{trail}{t.id} → {other.name} › ")
 
     def fill(self, a: Action, values: dict, where: str) -> Action:
         """The action with its variables filled in."""
@@ -131,7 +158,8 @@ class Engine(Desk):
         try:
             out = dataclasses.replace(
                 a, title=text(a.title), ask=text(a.ask), if_stopped=text(a.if_stopped), manual=text(a.manual),
-                confirm=text(a.confirm), run=command(a.run), until=command(a.until))
+                confirm=text(a.confirm), run=command(a.run), until=command(a.until),
+                pass_vars={k: render(v, values) for k, v in a.pass_vars.items()})
         except TemplateError as e:
             raise PlanError(f"{where}: {e}") from None
         if a.confirm is not None:
@@ -143,10 +171,11 @@ class Engine(Desk):
                 raise PlanError(f"{where}: the text to type, {c!r}, is also a command")
         return out
 
-    def values_for(self, phase: str, target: str | None) -> dict:
+    def values_for(self, phase: str, target: str | None, values: dict | None = None) -> dict:
+        values = self.values if values is None else values
         if phase != "each":
-            return self.values
-        v = {**self.values, "state_dir": str(self.record.state_dir(target))}
+            return values
+        v = {**values, "state_dir": str(self.record.state_dir(target))}
         return v if target is None else {**v, "target": target}
 
     def chain(self):
@@ -225,8 +254,8 @@ class Engine(Desk):
                 self.check_stop()
                 self.task = tasks[i]
                 record = self.record_of(tasks[i])
-                if record.get("state") in ("failed", "killed", "unknown"):   # resumed right there
-                    how = "how it ended is unknown" if record["state"] == "unknown" else record["state"]
+                if record.get("state") in ("failed", "killed", "unknown", "stopped"):   # resumed right there
+                    how = {"unknown": "how it ended is unknown", "stopped": "was stopped partway"}.get(record["state"], record["state"])
                     i = self.failure(tasks, i, values, f"{how} (at {record['time'][:19].replace('T', ' ')})")
                 elif record.get("kept"):
                     self.screen.kept(tasks[i])
@@ -254,20 +283,46 @@ class Engine(Desk):
         if self.record.broken:
             raise Interrupted(self.record.broken)
 
-    def do(self, task: Task, values: dict) -> Outcome | None:
-        """Ask and run it. None if a rehearsal only shows it."""
+    def do(self, task: Task, values: dict, run: str = "") -> Outcome | None:
+        """Ask and run it. None if a rehearsal only shows it. run: go on with this one of another flow."""
         self.task = task
         action = self.version(task, values)
         if action is None:
             self.pretend(self.fill(task, values, task.id))
             self.note_task("shown")
             return None
-        if action.risk != "zero":
-            self.confirm(action, ["There's no way back from here on."] if task.clears_backout else [])
-        self.note_task("running")
-        out = self.perform(action)
-        self.note_task("passed" if out.ok else "killed" if out.killed else "failed",
-                       code=out.code, seconds=round(out.seconds, 1))
+        if action.until is not None and (out := self.already_done(action)):
+            self.note_task("passed", code=0, seconds=round(out.seconds, 1))
+            return out
+        if action.risk != "zero" and not run:
+            if self.confirm(action, ["There's no way back from here on."] if task.clears_backout else []) == "failed":
+                out = self.report(action, Outcome(1, 0.0, [], how="didn't work, as you said"))
+                self.note_task("failed", code=1, seconds=0)
+                return out
+        self.note_task("running", **({"run": run} if run else {}))
+        out = self.perform(action, lambda r: self.note_task("running", run=r), run)
+        more = {"run": out.run} if out.run else {}
+        if out.stop:
+            if action.manual is not None and action.risk == "zero":
+                self.tasks[self.target or ""].pop(task.id)      # only waited, so nothing to remember
+            else:       # by hand, it may be half done
+                self.note_task("stopped" if action.flow is not None else "unknown", **more)
+            self.stop_after = None
+            raise out.stop
+        self.note_task("passed" if out.ok else "killed" if out.killed and not out.how else "failed",
+                       code=out.code, seconds=round(out.seconds, 1), **more)
+        return out
+
+    def already_done(self, action: Action) -> Outcome | None:
+        """Something to be done by hand may not be needed at all."""
+        self.log("task_start", f"{action.title}: is it done already? {command_text(action.until)}", command=action.until)
+        out = self.execute(dataclasses.replace(action, manual=None, until=None, run=action.until, risk="zero"))
+        self.log("task_end", f"{action.title}: " + ("already done" if out.ok else "not done yet"))
+        self.check_stop()
+        if not out.ok:
+            return None
+        self.last_output = out.lines
+        self.screen.task_done(action, out, ["nothing to do, it's done already"])
         return out
 
     def version(self, a: Action, values: dict) -> Action | None:
@@ -280,21 +335,41 @@ class Engine(Desk):
 
     def confirm(self, action: Action, body=(), prefix: str = "", options: dict | None = None) -> str:
         where = f" {self.target}" if self.target and not prefix else ""
+        text, options = action.ask.splitlines(), options or {}
+        if action.manual is not None:
+            text += ["By hand:", *(f"  {x}" for x in action.manual.splitlines())]
+            if action.until is None:
+                text.append("Confirm when it's done.")
+                options = {"failed": "it can't be done, or didn't work"}
+            else:
+                text.append("Confirm before you start. sage-flow notices by itself when it's done.")
+        elif action.other:
+            text.append(f"Hands over to the flow {action.other.name}, which asks its own questions"
+                        + (f": {action.other.description}" if action.other.description else "") + ".")
         return self.ask(Gate(f"{prefix}{action.title}{where}", action.risk, self.answer_for(action.risk, action.confirm),
-                             [*action.ask.splitlines(), *body], action.if_stopped, options or {},
-                             self.commands("skip", "stop") if options else self.commands(), command_text(action.run)))
+                             [*text, *body], action.if_stopped, options,
+                             self.commands("skip", "stop") if prefix else self.commands(), action_text(action)))
 
-    def perform(self, action: Action) -> Outcome:
-        self.log("task_start", f"{action.title} ({action.risk}): {command_text(action.run)}", command=action.run)
-        out = self.execute(action)
+    def perform(self, action: Action, on_run=None, run: str = "") -> Outcome:
+        """on_run gets the name of the other flow's run, as soon as there is one."""
+        self.log("task_start", f"{action.title} ({action.risk}): {action_text(action)}", command=action.run)
+        if action.flow is not None:
+            return self.report(action, self.hand_over(action, on_run, run))
+        if action.manual is not None and action.until is None:
+            return self.report(action, Outcome(0, 0.0, ["done by hand"]))
+        if action.manual is not None and action.risk == "zero":      # otherwise the gate showed it
+            self.screen.instructions(action)
+        return self.report(action, self.execute(action))
+
+    def report(self, action: Action, out: Outcome) -> Outcome:
         self.last_output = ["(withheld: this task is marked sensitive)"] if action.sensitive else out.lines
         self.log("task_end", f"{action.title}: {out.text if out.ok else out.text.upper()} after {out.seconds:.1f}s",
-                 priority=NOTICE if out.ok else ERR, code=out.code, seconds=round(out.seconds, 1))
+                 priority=NOTICE if out.ok or out.stop else ERR, code=out.code, seconds=round(out.seconds, 1))
         self.screen.task_done(action, out, self.last_output)
         return out
 
     def pretend(self, action: Action, prefix: str = ""):
-        shown = command_text(action.run)
+        shown = action_text(action)
         self.log("rehearse", f"{prefix}{action.title} ({action.risk}): would run {shown}")
         if action.risk != "zero":
             self.ask(Gate(f"{prefix}{action.title}: only shown in this rehearsal", "low",
@@ -303,6 +378,63 @@ class Engine(Desk):
                                 *(f"  {x}" for x in shown.splitlines())],
                           command=shown, commands=self.commands()))
         self.screen.would_run(action, shown)
+
+    # --- another flow ---
+
+    def hand_over(self, action: Action, on_run, run: str = "") -> Outcome:
+        """Passes only if that flow's run finished with every target completed."""
+        from sage_flow import resume       # which needs this module
+
+        start = time.monotonic()
+        locks = child = None
+        flow = action.other
+        try:
+            if run and not unfinished(resume.state_of(run)):
+                return Outcome(0, 0.0, [f"{flow.name} had finished"], run=run)
+            if run:
+                child, locks, choose = resume.reopen(run, self.catalog, self.screen, self.held,
+                                                     given=[f"{k}={v}" for k, v in action.pass_vars.items()])
+            else:
+                handed = self.target if self.target is not None and flow.takes_targets else None
+                targets = resolve(flow, handed, None, self.catalog.cfg.ansible_config)
+                locks = Locks(lock_names(flow, targets), self.held)
+                record = Record.new(flow.name, flow.path,
+                                    "full" if self.record.full_syslog else flow.syslog or self.catalog.cfg.syslog)
+                child = Engine(flow, targets, {**flow.vars, **action.pass_vars}, self.screen, record, self.rehearsal)
+            child.catalog, child.parent, child.held = self.catalog, self.record.id, self.held | locks.names
+            if on_run:
+                on_run(child.record.id)
+            self.log("handoff", f"to {flow.name}, its log is in {child.record.dir}", priority=NOTICE)
+            self.child = child
+            self.screen.start(child)
+            if run:
+                choose()
+            result = child.run()
+        except (TargetError, CatalogError, PlanError, Locked) as e:
+            text = f"{e} is being worked on by another run" if isinstance(e, Locked) else str(e)
+            return Outcome(1, time.monotonic() - start, text.splitlines(), how=f"{flow.name} couldn't start",
+                           run=child.record.id if child else run)
+        except Stop as e:              # at the question which version of the flow to use
+            return Outcome(1, time.monotonic() - start, [], how="was stopped", stop=e, run=run)
+        finally:
+            self.child = None
+            if child:
+                child.record.close()
+                self.screen.back(self)
+            if locks:
+                locks.release()
+        seconds = time.monotonic() - start
+        left = [f"{t} {s}" for t, s in child.states.items() if s not in ("completed", "dropped")]
+        lines = [f"{flow.name} {result}" + (f": {', '.join(left)}" if left else ""), f"Log: {child.record.dir / 'log.txt'}"]
+        if result == "finished" and not left:
+            return Outcome(0, seconds, lines[:1], run=child.record.id)
+        stop = None
+        if isinstance(child.why, Interrupted) and not isinstance(child.why, NeedsHuman):
+            stop = child.why
+        elif result == "stopped":      # "stop" means the whole run; after a failure there's more to choose here
+            stop = Stop()
+        return Outcome(1, seconds, lines, how="was stopped" if result == "stopped" else f"{flow.name} {result}"
+                       if result == "failed" else "wasn't completed", stop=stop, run=child.record.id)
 
     # --- a command, and the menu while it runs ---
 
@@ -315,7 +447,14 @@ class Engine(Desk):
             env["SAGE_FLOW_TARGET"] = self.target
         if action.sensitive:
             self.log("withheld", "output is not recorded: this task is marked sensitive")
-        command = Command(action.run or [], self.flow.workdir, env)
+        by_hand = action.until is not None
+        if by_hand:
+            command = Until(action.until, self.flow.workdir, env)
+        elif action.interactive:
+            command = Interactive(action.run or [], self.flow.workdir, env, self.screen.direct)
+            self.log("interactive", "the command has the terminal: what it prints is recorded, hidden typing isn't")
+        else:
+            command = Command(action.run or [], self.flow.workdir, env)
         lines: deque[str] = deque(maxlen=KEEP)
         lock, ended, result = threading.Lock(), threading.Event(), {}
         target, task = self.target, self.task.id if self.task else None
@@ -343,10 +482,17 @@ class Engine(Desk):
         self.menu_wanted, self.running = False, True
         alarm = action.timeout
         killing = None
+        stop = None
         try:
-            thread.start()
-            with self.screen.working():
-                while not ended.wait(0.1):
+            with self.screen.handed_over(command) if action.interactive else self.screen.working():
+                thread.start()
+                while not ended.wait(0 if action.interactive else 0.1):
+                    if action.interactive and self.screen.relay(command):
+                        self.menu_wanted = True
+                    if by_hand and not killing and isinstance(self.stop_after, Interrupted):
+                        stop = self.stop_after       # nobody is there to do it
+                        command.kill()
+                        killing = time.monotonic()
                     seconds = time.monotonic() - start
                     late = alarm is not None and seconds > alarm
                     if killing and time.monotonic() - killing > KILL_AFTER:
@@ -354,21 +500,46 @@ class Engine(Desk):
                     if (self.menu_wanted or late) and not killing and not isinstance(self.stop_after, Interrupted):
                         self.last_output = ["(withheld: this task is marked sensitive)"] if action.sensitive else so_far()
                         with self.screen.paused():
-                            choice = self.menu(action, ended, late, seconds)
+                            choice = (self.waiting_menu if by_hand else self.menu)(action, ended, late, seconds)
                         self.menu_wanted = False
                         if late:
                             alarm = time.monotonic() - start + action.timeout
-                        if choice == "kill":
+                        if choice in ("kill", "failed", "stop now", "skip"):
+                            stop = {"stop now": Stop(), "skip": Skip()}.get(choice)
                             command.kill()
                             killing = time.monotonic()
                     now = [] if action.sensitive else so_far()
-                    self.screen.progress(self, action, now[-1] if now else "", time.monotonic() - start, bool(killing))
+                    last = now[-1] if now else ""
+                    self.screen.progress(self, action, f"waiting until it's done   {last}" if by_hand else last,
+                                         time.monotonic() - start, bool(killing))
         finally:
-            thread.join()       # whatever went wrong here, the task itself gets to end
+            if thread.ident:
+                thread.join()       # whatever went wrong here, the task itself gets to end
             self.running = False
         if "error" in result:
             raise result["error"]
-        return Outcome(result["code"], time.monotonic() - start, so_far(), command.killed)
+        out = Outcome(result["code"], time.monotonic() - start, so_far(), command.killed)
+        if by_hand and out.killed:
+            out.stop, out.how = stop, "not finished" if stop else "didn't work, as you said"
+        return out
+
+    def waiting_menu(self, action: Action, ended: threading.Event, late: bool, seconds: float) -> str:
+        """Ctrl-C while the human has something to do. Nothing of ours is running, so stopping is immediate."""
+        options = {"wait": "close this menu", "failed": "it can't be done, or didn't work",
+                   "stop": "end the run here; it can be resumed"}
+        if self.target is not None:
+            options["skip"] = "leave this target, go to the next"
+        gate = Gate(f"Waiting until this is done: {action.title}", "low", "", action.manual.splitlines(), busy=True, badge=False,
+                    options=options, commands=self.commands("skip", "stop", "show"))
+        self.log("menu", f"opened after {seconds:.0f}s")
+        try:
+            choice = self.ask(gate) if not ended.is_set() else "wait"
+            return "stop now" if choice == "stop" else choice
+        except TaskEnded:
+            self.log("menu", "closed: it's done")
+        except Interrupted as e:
+            self.stop_after = e
+        return "wait"
 
     def menu(self, action: Action, ended: threading.Event, late: bool, seconds: float) -> str:
         """Ctrl-C, or a task over its time. The task carries on meanwhile."""
@@ -416,7 +587,10 @@ class Engine(Desk):
             back = self.flow.backout_at(task)
             title = self.fill(task, values, task.id).title
             body = ["Done so far: " + (", ".join(t.title for t in tasks[:i]) or "nothing") + "."]
-            options = {"retry": "run it again"}
+            options = {"retry": "do it again"}
+            run = self.record_of(task).get("run", "")
+            if run and read_state(run_folder(run)):
+                options["continue"] = "go on with the other flow's run where it ended"
             if can_verify:
                 options["verify"] = "it may have worked anyway: run the checks that follow"
                 body.append("A change that reports a failure may still have worked: verify runs " + ", ".join(t.title for t in following) + ".")
@@ -431,7 +605,7 @@ class Engine(Desk):
             options["stop"] = "end the run here; it can be resumed"
             where = f" on {self.target}" if self.target else ""
             choice = self.ask(Gate(f"{title}{where}: {how}", "high", None, body, options=options, badge=False,
-                                   commands=self.commands("skip", "stop"), command=command_text(self.fill(task, values, task.id).run)))
+                                   commands=self.commands("skip", "stop"), command=action_text(self.fill(task, values, task.id))))
             if choice == "stop":
                 raise Stop
             if choice == "skip":
@@ -441,12 +615,12 @@ class Engine(Desk):
             elif choice == "backout":
                 if self.back_out(back, values):
                     return None
-            elif choice == "retry":
+            elif choice in ("retry", "continue"):
                 self.mark("running")
-                out = self.do(task, values)
+                out = self.do(task, values, run if choice == "continue" else "")
                 if out is None or out.ok:
                     return i + 1
-                how = out.text + " again"
+                how = out.text + ("" if out.how else " again")
             elif choice == "verify":
                 self.mark("running")
                 if self.verify(task, following, values):
@@ -483,7 +657,9 @@ class Engine(Desk):
         out = self.perform(action)
         if not out.ok:
             self.mark("backout failed")
-            raise Interrupted(f"The backout itself {out.text}. Nothing else is tried: this needs a human")
+            raise (type(out.stop) if isinstance(out.stop, Interrupted) else NeedsHuman)(
+                f"The backout itself failed ({out.text}). Nothing else is tried: this needs a human"
+                + (f". To go on with its own run: sage-flow resume {out.run}" if out.run else ""))
         self.mark("backed out")
         return True
 
@@ -541,7 +717,7 @@ class Engine(Desk):
 
     def save(self, result: str | None = None):
         self.record.save_state({
-            "version": 1, "flow": self.flow.name, "file": str(self.flow.path), "rehearsal": self.rehearsal,
+            "version": 1, "parent": self.parent, "flow": self.flow.name, "file": str(self.flow.path), "rehearsal": self.rehearsal,
             "started": self.started, "ended": _now() if result else None, "result": result, "once": self.once,
             "values": dict(self.values), "queue": self.queue.todo, "dropped": self.queue.dropped,
             "targets": self.states, "tasks": self.tasks})

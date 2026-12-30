@@ -4,15 +4,68 @@ from __future__ import annotations
 import difflib
 from pathlib import Path
 
-from sage_flow.catalog import Catalog, CatalogError, check_handoffs
+from sage_flow.catalog import Catalog, CatalogError, check_handoffs, variables
 from sage_flow.engine import Engine
-from sage_flow.gates import Gate
+from sage_flow.gates import Gate, Stop
 from sage_flow.loader import Loaded, load
-from sage_flow.record import past_runs
+from sage_flow.model import Flow
+from sage_flow.record import Locks, Record, lock_names, past_runs, read_state, run_folder, unfinished
+
+
+def state_of(name: str) -> dict:
+    state = read_state(run_folder(name))
+    if not state:
+        raise CatalogError(f"{run_folder(name)}/state.json can't be read")
+    return state
+
+
+def reopen(name: str, catalog: Catalog, screen, held: set[str] = frozenset(), given: list[str] = (), syslog: str | None = None):
+    """An engine for that run, its locks, and what's left to ask once the screen has started."""
+    folder, state = run_folder(name), state_of(name)
+    old, new, diff = flows(folder, state, catalog)
+    flow = old.flow or (new.flow if new else None)
+    if flow is None:
+        bad = new or old
+        raise CatalogError(f"{bad.path} has errors:\n" + "\n".join(f"  {p.where + ': ' if p.where else ''}{p.text}" for p in bad.errors))
+    locks = Locks(lock_names(flow, list(state["targets"])), held)
+    state = state_of(name)        # nobody else can change it any more
+    engine = Engine(flow, [], {}, screen, Record(folder, flow.name, syslog or flow.syslog or catalog.cfg.syslog), state["rehearsal"])
+    engine.catalog, engine.parent, engine.held = catalog, state.get("parent", ""), held | locks.names
+    restore(engine, state)
+
+    def choose():
+        """Which version of the flow to use, and its variables."""
+        flow = choose_flow(engine, old, new, diff) if new is not None else old.flow
+        engine.flow = flow
+        engine.values |= variables(flow, given, state["values"])
+        if flow is not old.flow:
+            engine.record.replace_flow(flow.path)
+
+    return engine, locks, choose
+
+
+def choose_flow(engine: Engine, old: Loaded, new: Loaded, diff: list[str]) -> Flow:
+    """The flow file changed since the run started, maybe to fix what failed."""
+    engine.screen.diff(diff)
+    body, options = [f"File: {new.path}"], {}
+    if new.flow:
+        options["new"] = "go on with the file as it is now"
+    else:
+        engine.screen.problems(new)
+        body.append("The new version has errors, so it can't be used yet.")
+    if old.flow:
+        options["old"] = "go on with the flow as it was in this run"
+    options["stop"] = "do nothing"
+    choice = engine.ask(Gate("The flow file has changed since this run started", "medium", None, body, badge=False,
+                             options=options, commands=["note TEXT"]))
+    if choice == "stop":
+        raise Stop
+    return new.flow if choice == "new" else old.flow
 
 
 def find(name: str | None) -> tuple[Path, dict]:
-    """The run by name, or the latest with work left."""
+    """The run by name, or the latest with work left. A run that's part of another
+    is only found by name: normally the one above it goes on with it."""
     runs = past_runs()
     if name:
         for d, state in runs:
@@ -24,13 +77,9 @@ def find(name: str | None) -> tuple[Path, dict]:
                 return d, state
         raise CatalogError(f"no run called '{name}'. sage-flow runs lists them")
     for d, state in runs:
-        if state and unfinished(state):
+        if state and unfinished(state) and not state.get("parent"):
             return d, state
     raise CatalogError("no run with work left")
-
-
-def unfinished(state: dict) -> bool:
-    return state.get("result") != "finished" or any(s not in ("completed", "dropped") for s in state["targets"].values())
 
 
 def flows(folder: Path, state: dict, catalog: Catalog) -> tuple[Loaded, Loaded | None, list[str]]:
@@ -93,8 +142,11 @@ def _choose(e: Engine) -> None:
             options["queued"] = f"only what was never started: {_names(fresh)}"
     e.screen.status(e)
     body = [f"{t}: how {_title(e, t)} ended is unknown, sage-flow was cut off" for t in left if e.states[t] == "interrupted"]
-    choice = e.ask(Gate("How to go on?", "low", None, body, options=options, badge=False,
-                        commands=["plan", "status", "stop", "note TEXT"] if e.states else ["plan", "stop", "note TEXT"]))
+    if e.parent and list(options) == ["queued"]:
+        choice = "queued"        # nothing had been done yet, so it just starts
+    else:
+        choice = e.ask(Gate("How to go on?", "low", None, body, options=options, badge=False,
+                            commands=["plan", "status", "stop", "note TEXT"] if e.states else ["plan", "stop", "note TEXT"]))
     todo = {"continue": halfway + fresh, "retry": begun + fresh, "queued": fresh}[choice] if e.states else []
     over = (begun if choice == "retry" else [t for t in begun if e.states[t] in ("backed out", "backout failed")]) if e.states \
         else [""] if choice == "retry" else []

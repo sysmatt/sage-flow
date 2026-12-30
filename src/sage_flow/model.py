@@ -32,6 +32,7 @@ class Action:
     until: list[str] | str | None = None  # manual only: done when this passes
     flow: str | None = None
     pass_vars: dict[str, str] = field(default_factory=dict)   # flow only ("with")
+    other: Flow | None = None             # flow only: that flow, once it has been looked up
     confirm: str | None = None
     ask: str = ""
     if_stopped: str = ""
@@ -78,6 +79,10 @@ class Flow:
     backout: Action | None = None
     tasks: list[Task] = field(default_factory=list)
     uses_target: bool = False
+
+    @property
+    def takes_targets(self) -> bool:
+        return bool(self.uses_target or self.targets or self.group)
 
     def phase(self, name: str) -> list[Task]:
         return [t for t in self.tasks if t.phase == name]

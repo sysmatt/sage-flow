@@ -4,8 +4,7 @@ Walks a human through a delicate operation: checks before, the change, checks
 after, and a way back if it goes wrong. It goes through a list of targets, asks
 for confirmation according to risk, and logs everything.
 
-**Being built.** Flows run, with retry, verify, backout and resume. Tasks done by
-hand, interactive commands and handoffs to other flows come next.
+**Being built.** The engine is complete, but has only run pretend flows so far.
 The design is in [docs/design.md](docs/design.md), a mock-up of the screen in
 `docs/mockup.py`.
 
@@ -39,6 +38,9 @@ In the example, router2 and router3 go wrong on purpose. At any question, `?` li
 what else you can type, and `plan` shows where you are. Ctrl-C during a task opens a
 menu. Logs are in
 `~/.local/state/sage/flow/runs/`.
+
+`examples/maintenance.yml` shows the other kinds of task: something to do by hand, a
+command that asks for a passphrase, and a handoff to another flow.
 
 ## Where flows live
 

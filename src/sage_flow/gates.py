@@ -23,7 +23,7 @@ COMMANDS = {
 }
 QUEUE_COMMANDS = ("list", "move N TO", "drop N", "restore NAME")
 # Answers that only some gates take. Listed so that no text to type can be one of them.
-OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old"}
+OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old", "failed"}
 TAKEN = {c.split()[0] for c in COMMANDS} | OPTION_WORDS | {"?"}
 
 
@@ -33,6 +33,10 @@ class Stop(Exception):
 
 class Interrupted(Stop):
     """The run ends here because it can't go on: nobody is there to ask."""
+
+
+class NeedsHuman(Interrupted):
+    """A backout failed, so nothing else is tried. A flow that handed over here still asks."""
 
 
 class Skip(Exception):

@@ -32,7 +32,7 @@ def resolve(flow: Flow, names: str | None, limit: str | None, ansible_config: Pa
         raise TargetError(f"given twice: {', '.join(twice)}")
     if any(not t.isprintable() or t in (".", "..") for t in out):
         raise TargetError("a target's name has characters that can't be used")
-    if out and not (flow.uses_target or flow.targets or flow.group):
+    if out and not flow.takes_targets:
         raise TargetError(f"{flow.name} has no use for targets")
     if not out and flow.uses_target:
         raise TargetError(f"{flow.name} needs targets: --targets a,b,c")

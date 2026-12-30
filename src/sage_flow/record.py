@@ -29,13 +29,19 @@ class Locked(Exception):
     pass
 
 
+def lock_names(flow, targets: list[str]) -> list[str]:
+    return [f"target {t}" for t in targets] or [f"flow {flow.name}"]
+
+
 class Locks:
     """One run at a time per target, on this machine. Gone when the process is."""
 
-    def __init__(self, names: list[str]):
+    def __init__(self, names: list[str], held: set[str] = frozenset()):
+        """held: locked already by the run that hands over to this one."""
+        names = [n for n in names if n not in held]
         folder = state_home() / "locks"
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.files = []
+        self.files, self.names = [], set(names)
         for n in names:
             f = open(folder / filename(n), "a")
             self.files.append(f)
@@ -166,13 +172,23 @@ class Record:
                 pass
 
 
+def run_folder(name: str) -> Path:
+    return state_home() / "runs" / name
+
+
+def read_state(folder: Path) -> dict:
+    """Empty if there's none that can be read."""
+    try:
+        state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def unfinished(state: dict) -> bool:
+    return state.get("result") != "finished" or any(s not in ("completed", "dropped") for s in state["targets"].values())
+
+
 def past_runs() -> list[tuple[Path, dict]]:
     """Every run on this machine, newest first."""
-    out = []
-    for d in sorted((state_home() / "runs").glob("*/"), reverse=True):
-        try:
-            state = json.loads((d / "state.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state = {}
-        out.append((d, state if isinstance(state, dict) else {}))
-    return out
+    return [(d, read_state(d)) for d in sorted((state_home() / "runs").glob("*/"), reverse=True)]

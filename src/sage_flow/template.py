@@ -32,6 +32,15 @@ def command_text(command: list[str] | str | None) -> str:
     return command.rstrip() if isinstance(command, str) else shlex.join(command or [])
 
 
+def action_text(a) -> str:
+    """What an action does, on a line or more."""
+    if a.run is not None:
+        return command_text(a.run)
+    if a.manual is not None:
+        return f"by hand: {a.manual}" + (f"\ndone when: {command_text(a.until)}" if a.until is not None else "")
+    return f"flow {a.flow}" + "".join(f" {k}={shlex.quote(v)}" for k, v in a.pass_vars.items())
+
+
 def render_command(command: list[str] | str, values: dict) -> list[str] | str:
     if isinstance(command, str):
         return render(command, values)

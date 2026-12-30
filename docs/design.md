@@ -1,9 +1,8 @@
 # sage-flow: design
 
 Status: 2026-12-29. The screen is approved (`docs/mockup.py`), and flow files can be
-read and checked. They also run, with
-retry, verify, backout and resume. Tasks done by hand, interactive ones and handoffs
-come next.
+read, checked and run, with everything described here. The first real flow comes
+next.
 
 Each section says what's settled: **[Matt]** is a decision by Matt,
 **[proposed]** is a suggestion waiting for a yes. Open questions are at the end.
@@ -252,6 +251,24 @@ change a DNS record by hand. With `until:` (a command that's tried every few
 seconds) it goes on by itself once it's done, or straight away if there was nothing
 to do; without it, the human confirms according to the task's risk. **[proposed]**
 
+Details **[proposed]**:
+
+- With `until`, a risk above `zero` is confirmed before the human starts. Without
+  `until`, the risk can't be `zero`, since nobody would be asked whether it's done.
+- `failed` says that it can't be done or didn't work, and leads to the usual gate
+  after a failure. Without `until` it's a choice at the gate; while waiting, it's in
+  the Ctrl-C menu, along with `stop` and `skip`.
+- The output of `until` is logged only when it differs from the try before.
+- Stopping while waiting for a change leaves it `unknown`: it may be half done.
+
+### Commands that ask something themselves
+
+An `interactive` task gets the real terminal: for a passphrase, or a program with
+its own questions. Every key goes to the command, Ctrl-C too, so **Ctrl-]** opens
+sage-flow's menu instead. What the command prints while the menu is open is shown
+afterwards. If the terminal is lost, the command gets an end of input (Ctrl-D), so
+that it doesn't wait for an answer forever. **[proposed]**
+
 ## Pass or fail, and nothing else
 
 **A task passes or fails: exit code 0, or anything else.** sage-flow reads no other
@@ -359,6 +376,21 @@ each:
 The other flow gets the target and any variables passed to it, and runs with its own
 gates and its own run directory, linked from the parent's log. The parent waits, and
 takes over its result. **[proposed]**
+
+Details **[proposed]**:
+
+- It gets the current target if it uses targets at all. Without a current target it
+  uses its own.
+- A handoff passes only if the other flow completed every target. A target skipped
+  there counts as a failure here.
+- When it fails, the parent's gate also offers `continue`: go on with the other
+  flow's run where it ended. `retry` starts a new one.
+- `stop` in the other flow stops the parent too. After a failure there, the parent's
+  gate comes first, since it may have a backout of its own.
+- `sage-flow resume` picks the parent, which offers `continue` for the other run. A
+  backout's run isn't reachable that way, so it's resumed by name.
+- `plan` shows the other flow's tasks too, and mistakes in it are found before the
+  parent's first task.
 
 ## Stopping, dying and resuming
 
@@ -583,7 +615,7 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 3. Flow file: loading, validation, `list`, `show`, `check`: built
 4. Engine: chain, gates, queue, rehearsal, log and state, with fake flows: built
 5. Failures: retry, verify, backout, Ctrl-C, resume: built
-6. `manual`, `interactive`, handoff to another flow
+6. `manual`, `interactive`, handoff to another flow: built
 7. First real flow: the MikroTik upgrade, rehearsed on test1. In `sysmatt-deploy`
    that needs playbooks that upgrade or reboot one router without questions, a
    status check that can fail when a router isn't current, a baseline saved to and
