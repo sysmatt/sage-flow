@@ -74,7 +74,7 @@ class Session:
 
     @property
     def text(self):
-        return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02]", "", self.raw).replace("\r\n", "\n")
+        return re.sub(r"\x1b\[[0-9;?]* ?[A-Za-z]|[\x01\x02]", "", self.raw).replace("\r\n", "\n")
 
     @property
     def dir(self):

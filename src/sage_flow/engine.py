@@ -456,12 +456,16 @@ class Engine(Desk):
         else:
             command = Command(action.run or [], self.flow.workdir, env)
         lines: deque[str] = deque(maxlen=KEEP)
+        fresh: deque[str] = deque(maxlen=KEEP)       # not on screen yet, for a task whose output scrolls
+        scrolls = self.screen.scrolls(action)
         lock, ended, result = threading.Lock(), threading.Event(), {}
         target, task = self.target, self.task.id if self.task else None
 
         def on_line(line):
             with lock:
                 lines.append(line)
+                if scrolls:
+                    fresh.append(line)
             if not action.sensitive:
                 self.record.event("output", line, target, task)
 
@@ -477,6 +481,12 @@ class Engine(Desk):
             with lock:
                 return list(lines)
 
+        def scroll():
+            with lock:
+                new = list(fresh)
+                fresh.clear()
+            self.screen.scroll(new)
+
         start = time.monotonic()
         thread = threading.Thread(target=work)
         self.menu_wanted, self.running = False, True
@@ -485,6 +495,8 @@ class Engine(Desk):
         stop = None
         try:
             with self.screen.handed_over(command) if action.interactive else self.screen.working():
+                if scrolls:
+                    self.screen.scroll_start(action)
                 thread.start()
                 while not ended.wait(0 if action.interactive else 0.1):
                     if action.interactive and self.screen.relay(command):
@@ -508,6 +520,7 @@ class Engine(Desk):
                             stop = {"stop now": Stop(), "skip": Skip()}.get(choice)
                             command.kill()
                             killing = time.monotonic()
+                    scroll()
                     now = [] if action.sensitive else so_far()
                     last = now[-1] if now else ""
                     self.screen.progress(self, action, f"waiting until it's done   {last}" if by_hand else last,
@@ -516,6 +529,7 @@ class Engine(Desk):
             if thread.ident:
                 thread.join()       # whatever went wrong here, the task itself gets to end
             self.running = False
+        scroll()
         if "error" in result:
             raise result["error"]
         out = Outcome(result["code"], time.monotonic() - start, so_far(), command.killed)

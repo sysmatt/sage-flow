@@ -36,7 +36,7 @@ journalctl -t sage-flow                                # the system log
 
 In the example, router2 and router3 go wrong on purpose. At any question, `?` lists
 what else you can type, and `plan` shows where you are. Ctrl-C during a task opens a
-menu. Logs are in
+menu. With `-v` the output of every task scrolls by while it runs. Logs are in
 `~/.local/state/sage/flow/runs/`.
 
 `examples/maintenance.yml` shows the other kinds of task: something to do by hand, a

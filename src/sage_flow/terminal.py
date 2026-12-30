@@ -36,6 +36,7 @@ ANSI = {"cyan": 36, "yellow": 33, "red": 31, "green": 32}
 MAX_WIDTH = 110
 MENU_KEY = b"\x1d"          # Ctrl-], as in telnet and virsh
 END_OF_INPUT = b"\x04"      # Ctrl-D
+BLINKING, USUAL = b"\x1b[1 q", b"\x1b[0 q"      # the cursor: a blinking block, and what the terminal is set to
 
 
 def clock(seconds: float) -> str:
@@ -44,8 +45,8 @@ def clock(seconds: float) -> str:
 
 
 class Terminal:
-    def __init__(self, con: Console, quiet: bool = False):
-        self.con, self.quiet = con, quiet
+    def __init__(self, con: Console, quiet: bool = False, verbose: bool = False):
+        self.con, self.quiet, self.verbose = con, quiet, verbose
         self.owner = None          # an interactive one that has the terminal right now
         self.held = bytearray()      # what it printed while a menu was open
         self.at_start = True         # its last output ended a line
@@ -286,17 +287,33 @@ class Terminal:
         with contextlib.suppress(OSError):
             self.live.update(Group(Text("─" * self.width, "dim"), self.row(left, right), counts), refresh=True)
 
+    def scrolls(self, action: Action) -> bool:
+        """Whether its output goes on screen while it runs."""
+        return ((action.scroll or self.verbose) and not self.quiet
+                and action.run is not None and not action.interactive and not action.sensitive)
+
+    def scroll_start(self, action: Action):
+        self.line("  ", ("▸", "cyan"), " ", (action.title, "bold"))
+
+    def scroll(self, lines: list[str]):
+        """Above the footer, one row for each line. The log has all of a long one."""
+        for x in lines:
+            with contextlib.suppress(OSError):
+                self.con.print(Text.assemble("    ", ("│", "cyan"), " ", (x, "dim")), no_wrap=True, overflow="ellipsis", crop=True)
+
     def task_done(self, action: Action, out, lines: list[str]):
         last = next((x for x in reversed(lines) if x.strip()), "")
         if out.ok:
             head = "" if action.show_output else last
             self.con.print(self.row(Text.assemble("  ", ("✔", "bold green"), f" {action.title:<15} ", head), clock(out.seconds)))
-            if action.show_output and not self.quiet:
+            if action.show_output and not self.quiet and not self.scrolls(action):
                 self.block(lines)
         elif out.stop:       # by the human, so nothing went wrong
             self.con.print(self.row(Text.assemble("  ", ("■", "yellow"), f" {action.title:<15} ", out.text), clock(out.seconds)))
         else:
             self.con.print(self.row(Text.assemble("  ", ("✘", "bold red"), f" {action.title:<15} ", out.text), clock(out.seconds)))
+            if self.scrolls(action):
+                return          # it's right above
             if len(lines) > 15:
                 self.block([f"({len(lines) - 15} earlier lines are in the log)"], "red")
             self.block(lines[-15:], "red")
@@ -353,15 +370,18 @@ class Terminal:
                     'or "', ("?", "cyan"), '" for other commands']
         else:
             hint = ['Hit Enter to go on, or type "', ("?", "cyan"), '" for other commands']
-        prompt = "  ┗━━ "
-        if self.con.color_system and not self.con.no_color:
-            prompt = f"\001\033[{ANSI[bar]}m\002{prompt}\001\033[0m\002"
+        prompt = "  ┗━━ ▶ "
+        colored = self.con.color_system and not self.con.no_color
+        if colored:
+            # \001 and \002 keep readline from counting the codes between them.
+            prompt = f"  \001\033[{ANSI[bar]}m\002┗━━ \001\033[1;5m\002▶\001\033[0m\002 "
         while True:
             try:
                 self.line("  ", ("┃ ", bar), *hint)
                 # Whatever was typed before the question was on screen isn't an answer to it.
                 termios.tcflush(sys.stdin, termios.TCIFLUSH)
                 self.asking = True
+                self._cursor(BLINKING if colored else b"")
                 if self.menu and self.ended:
                     raise TaskEnded
                 return input(prompt).strip()
@@ -379,6 +399,12 @@ class Terminal:
                 return None
             finally:
                 self.asking = False
+                self._cursor(USUAL if colored else b"")
+
+    def _cursor(self, shape: bytes):
+        """The text console doesn't know these, and its cursor blinks anyway."""
+        if os.environ.get("TERM") != "linux":
+            self._write(shape)
 
     def queue(self, engine):
         for i, t in enumerate(engine.queue.todo, 1):

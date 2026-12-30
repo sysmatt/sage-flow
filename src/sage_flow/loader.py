@@ -299,12 +299,13 @@ class _Reader:
             if key in d and "run" not in d:
                 self.error(where, f"'{key}' only goes with 'run'")
         if "output" in d:
-            if d["output"] not in ("show", "log"):
-                self.error(where, "'output' has to be show or log")
-            a["show_output"] = d["output"] == "show"
-        if a["interactive"] and a.get("show_output"):
+            if d["output"] not in ("show", "scroll", "log"):
+                self.error(where, "'output' has to be show, scroll or log")
+            a["show_output"], a["scroll"] = d["output"] == "show", d["output"] == "scroll"
+        on_screen = a.get("show_output") or a.get("scroll")
+        if a["interactive"] and on_screen:
             self.error(where, "what an 'interactive' command prints is always on screen: leave out 'output'")
-        if a["sensitive"] and a.get("show_output"):
+        if a["sensitive"] and on_screen:
             self.error(where, "'sensitive' output can't be shown")
         if "confirm" in d:
             a["confirm"] = self.text(d, "confirm", where)

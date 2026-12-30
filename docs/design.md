@@ -227,7 +227,7 @@ playbooks of its own.
 | `until` | With `manual`: a command that passes when it's done |
 | `flow` | Instead of `run`: hand off to another flow; `with` passes it variables |
 | `ask`, `if_stopped` | Text for the gate |
-| `output` | `show` puts the output on screen; default is only the last line, the rest in the log |
+| `output` | `scroll` puts the output on screen while it runs, `show` when it has ended; default is only the last line, the rest in the log |
 | `backout` | See below. Also a setting of the whole flow |
 | `rehearse` | `show` (default), `run`, or an alternate, see Rehearsal |
 | `timeout` | After this, ask the human: keep waiting, or kill it |
@@ -534,7 +534,10 @@ spinner and symbols (`✔ ✘ ▲ ◌`), sage-vitals' brackets and colors.
 ```
 
 - Finished tasks scroll up as one line each, plus their output if the task has
-  `output: show`. Everything goes to the log; `--verbose` shows it all on screen.
+  `output: show`. With `output: scroll` it scrolls by while the task runs, one row for
+  each line, above the footer. Everything goes to the log; `--verbose` scrolls all of it.
+- The prompt is a triangle that blinks, with a blinking cursor. **[Matt]** A terminal
+  that can't blink shows a steady one.
 - For that, checks should print something short and readable. Plain Ansible output
   is too noisy, so a flow is better off calling the script behind a playbook, or a
   wrapper that prints only the result.
@@ -550,7 +553,7 @@ sage-flow plan <flow>             its chain, risks and commands (also: show)
 sage-flow check <file>            validate
 sage-flow rehearse <flow|file>    practice, see Rehearsal; takes the same options as run
 sage-flow run <flow|file>         the real thing
-    --targets a,b  --limit PATTERN  -e key=value  --syslog full
+    --targets a,b  --limit PATTERN  -e key=value  --syslog full  --verbose
 sage-flow runs                    earlier runs and how they ended
 sage-flow resume [run]            the latest unfinished one by default
 sage-flow log [run]               read a run's log
@@ -619,8 +622,8 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 5. Failures: retry, verify, backout, Ctrl-C, resume: built
 6. `manual`, `interactive`, handoff to another flow: built
 7. First real flow: the MikroTik upgrade, `flows/mikrotik-upgrade.yml` in
-   `sysmatt-deploy`: written, still to be rehearsed on test1
-8. A role that installs it, like `deploy_pew`
+   `sysmatt-deploy`: rehearsed on test1, a real upgrade is still to come
+8. A role that installs it, `deploy_sage_flow` in `sysmatt-deploy`: built
 
 ## Open questions
 
@@ -651,3 +654,4 @@ None right now.
 | 2026-12-29 | `rehearse` is a command next to `plan` and `run`, not an option: you choose before naming the flow |
 | 2026-12-29 | `problem` is the answer when a job by hand can't be done or didn't work |
 | 2026-12-29 | What a flow calls is named `sage-flow-<subject>-<step>`, `.yml` or `.sh`; flow files have no prefix |
+| 2026-12-29 | `output: scroll` per task, `--verbose` for all; the prompt and its cursor blink |

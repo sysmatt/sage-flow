@@ -37,7 +37,8 @@ class Action:
     ask: str = ""
     if_stopped: str = ""
     timeout: int | None = None            # seconds
-    show_output: bool = False
+    show_output: bool = False             # when it has ended
+    scroll: bool = False                  # while it runs
     interactive: bool = False
     sensitive: bool = False
     # In a rehearsal: "show", "run", or something else to do instead.

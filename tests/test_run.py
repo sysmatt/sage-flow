@@ -71,6 +71,49 @@ def test_rehearsal(session):
     assert "would run" in s.text and "Would need YES" in s.text and "| instead" in s.log
 
 
+SCROLL = """
+name: t
+each:
+  - {id: a, title: Loud, risk: zero, output: scroll, run: "echo first; sleep 0.5; echo second; exit %s"}
+  - {id: b, title: Calm, risk: zero, run: "echo hush; echo end"}
+  - {id: c, title: Secret, risk: zero, sensitive: true, run: "echo hidden$((40 + 2))"}
+"""
+
+
+def test_scrolling_output(session):
+    s = session(SCROLL % 0).send("")
+    s.until("│ first")
+    assert "│ second" not in s.text      # it was there before the task ended
+    s.end()
+    assert s.code == 0 and s.text.count("▸ Loud") == s.text.count("│ first") == s.text.count("│ second") == 1
+    assert "│ hush" not in s.text
+
+
+def test_failure_after_scrolling(session):
+    s = session(SCROLL % 1).send("", "stop").end()
+    assert s.code == 1 and s.text.count("│ second") == 1
+
+
+def test_verbose(session):
+    s = session(SCROLL % 0, "-v").send("").end()
+    assert s.code == 0 and "│ hush" in s.text and "hidden42" not in s.text + s.log
+
+
+def test_the_menu_holds_back_scrolling(session):
+    s = session("name: t\neach:\n  - {id: a, title: A, risk: zero, output: scroll, run: 'echo one; sleep 1; echo two; sleep 0.5'}\n").send("")
+    s.until("│ one")
+    os.write(s.fd, b"\x03")
+    s.send("wait").end()
+    assert s.code == 0 and s.text.index("still running") < s.text.index("│ two")
+
+
+def test_the_prompt_blinks(session):
+    s = session(THREE, "--targets", "a").send("stop").end()
+    assert "\x1b[1;5m" in s.raw and s.raw.count("\x1b[1 q") == s.raw.count("\x1b[0 q") > 0
+    s = session(THREE, "--targets", "a", "--no-color").send("stop").end()
+    assert "\x1b[1;5m" not in s.raw and " q" not in s.raw and "▶" in s.raw
+
+
 def test_typing_ahead_confirms_nothing(session):
     s = session("name: t\neach:\n  - {id: w, title: Wait, risk: zero, run: [sleep, '1']}\n  - {id: x, risk: low, run: [touch, ran]}\n")
     s.send("")

@@ -21,6 +21,8 @@ def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--no-color", action="store_true", help="plain text (also: NO_COLOR)")
     common.add_argument("-q", "--quiet", action="store_true", help="only problems")
+    loud = argparse.ArgumentParser(add_help=False)
+    loud.add_argument("-v", "--verbose", action="store_true", help="show the output of every task while it runs")
     p = argparse.ArgumentParser(prog="sage-flow", description="Walk through a delicate operation, one confirmed step at a time.")
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
     sub.add_parser("list", parents=[common], help="known flows, from all the known places")
@@ -30,13 +32,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("flow", nargs="+", help="names from the list, or files")
     for name, text in (("rehearse", "practice a flow: do only what it allows in a rehearsal, show the rest"),
                        ("run", "run a flow for real")):
-        s = sub.add_parser(name, parents=[common], help=text)
+        s = sub.add_parser(name, parents=[common, loud], help=text)
         s.add_argument("flow", help="a name from the list, or a file")
         s.add_argument("--targets", metavar="A,B,C", help="these targets, in this order")
         s.add_argument("--limit", metavar="PATTERN", help="only these hosts of the flow's Ansible group")
         s.add_argument("-e", "--var", action="append", default=[], metavar="KEY=VALUE", help="set one of the flow's variables")
         s.add_argument("--syslog", choices=SYSLOG, help="what the system log gets: events, or full with all output")
-    s = sub.add_parser("resume", parents=[common], help="go on with an earlier run")
+    s = sub.add_parser("resume", parents=[common, loud], help="go on with an earlier run")
     s.add_argument("run", nargs="?", help="a name from 'runs'; by default the latest with work left")
     s.add_argument("-e", "--var", action="append", default=[], metavar="KEY=VALUE", help="change one of the flow's variables")
     s.add_argument("--syslog", choices=SYSLOG, help="what the system log gets: events, or full with all output")
@@ -60,7 +62,7 @@ def cmd_run(args, con, err) -> int:
     need_terminal()
     locks = Locks(lock_names(flow, targets))
     record = Record.new(flow.name, flow.path, args.syslog or flow.syslog or cfg.syslog)
-    term = Terminal(con, args.quiet)
+    term = Terminal(con, args.quiet, args.verbose)
     engine = Engine(flow, targets, values, term, record, args.command == "rehearse")
     engine.catalog, engine.held = cat, locks.names
     term.start(engine)
@@ -77,7 +79,7 @@ def cmd_resume(args, con, err) -> int:
     cat = Catalog(cfg)
     need_terminal()
     folder, _ = resume.find(args.run)
-    term = Terminal(con, args.quiet)
+    term = Terminal(con, args.quiet, args.verbose)
     engine, locks, choose = resume.reopen(folder.name, cat, term, given=args.var, syslog=args.syslog)
     signals(engine, term)
     term.start(engine)
@@ -194,7 +196,10 @@ def cmd_check(args, con, err) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    if args.quiet and getattr(args, "verbose", False):
+        p.error("--quiet and --verbose don't go together")
     con, err = screen.console(args.no_color), screen.console(args.no_color, stderr=True)
     try:
         return {"list": cmd_list, "plan": cmd_plan, "show": cmd_plan, "check": cmd_check, "rehearse": cmd_run, "run": cmd_run, "resume": cmd_resume,
