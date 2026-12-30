@@ -64,6 +64,11 @@ class Reply:
 
     problem: str = ""
     changed: bool = False
+    start: bool = False      # one target was picked: no need to ask again
+
+
+class NoTarget(Exception):
+    """What was typed doesn't mean exactly one target. The text says why."""
 
 
 @dataclass
@@ -73,6 +78,29 @@ class Queue:
     todo: list[str]
     dropped: list[str] = field(default_factory=list)
 
+    def pick(self, text: str, commands: set[str]) -> Reply | None:
+        """Only these targets, in this order. None if it starts with a command.
+
+        'run' in front takes any name, also one that's a command.
+        """
+        words = text.replace(",", " ").split()
+        run = words[:1] == ["run"]
+        if run:
+            words = words[1:]
+            if not words:
+                return Reply("run which one? Its number or its name")
+        elif not words or words[0] in commands:
+            return None
+        try:
+            found = [self._pick(w, set() if run else commands) for w in words]
+        except NoTarget as e:
+            return Reply(str(e))
+        if len(set(found)) < len(found):
+            return Reply("the same target twice")
+        self.dropped += [t for t in self.todo if t not in found]
+        self.todo[:] = found
+        return Reply(changed=True, start=len(found) == 1)
+
     def command(self, text: str) -> Reply | None:
         """list, drop, restore, move, or a whole new order. None if it's none of these."""
         words = text.replace(",", " ").split()
@@ -81,28 +109,32 @@ class Queue:
         cmd, rest = words[0], words[1:]
         if cmd == "list" and not rest:
             return Reply()
-        if cmd == "drop":
-            found = [self._pick(w) for w in rest]
-            if not found or None in found:
-                return Reply("drop which one? Its number or its name")
-            for t in dict.fromkeys(found):
+        try:
+            if cmd == "drop":
+                if not rest:
+                    return Reply("drop which one? Its number or its name")
+                for t in dict.fromkeys([self._pick(w) for w in rest]):
+                    self.todo.remove(t)
+                    self.dropped.append(t)
+                return Reply(changed=True)
+            if cmd == "restore":
+                if not self.dropped:
+                    return Reply("nothing was dropped, and targets can't be added during a run")
+                if len(rest) != 1:
+                    return Reply("restore which one? Only a dropped target can come back")
+                t = _by_name(rest[0], self.dropped)
+                self.dropped.remove(t)
+                self.todo.append(t)
+                return Reply(changed=True)
+            if cmd == "move":
+                if len(rest) != 2 or not rest[1].isdecimal() or not 1 <= int(rest[1]) <= len(self.todo):
+                    return Reply("move what where? 'move 3 1' makes number 3 the first")
+                t = self._pick(rest[0])
                 self.todo.remove(t)
-                self.dropped.append(t)
-            return Reply(changed=True)
-        if cmd == "restore":
-            if len(rest) != 1 or rest[0] not in self.dropped:
-                return Reply("restore which one? Only a dropped target can come back" if self.dropped
-                             else "nothing was dropped, and targets can't be added during a run")
-            self.dropped.remove(rest[0])
-            self.todo.append(rest[0])
-            return Reply(changed=True)
-        if cmd == "move":
-            t = self._pick(rest[0]) if len(rest) == 2 else None
-            if t is None or not rest[1].isdecimal() or not 1 <= int(rest[1]) <= len(self.todo):
-                return Reply("move what where? 'move 3 1' makes number 3 the first")
-            self.todo.remove(t)
-            self.todo.insert(int(rest[1]) - 1, t)
-            return Reply(changed=True)
+                self.todo.insert(int(rest[1]) - 1, t)
+                return Reply(changed=True)
+        except NoTarget as e:
+            return Reply(str(e))
         if all(w.isdecimal() for w in words):
             if sorted(map(int, words)) != list(range(1, len(self.todo) + 1)):
                 return Reply("for a new order, give every number once")
@@ -110,9 +142,36 @@ class Queue:
             return Reply(changed=True)
         return None
 
-    def _pick(self, word: str) -> str | None:
-        if word in self.todo:
-            return word
-        if word.isdecimal() and 1 <= int(word) <= len(self.todo):
-            return self.todo[int(word) - 1]
-        return None
+    def _pick(self, word: str, commands: set[str] = frozenset()) -> str:
+        """A target by its number or name. The start of a command isn't taken for the start of a name."""
+        if word.isdecimal() and word not in self.todo:
+            if 1 <= int(word) <= len(self.todo):
+                return self.todo[int(word) - 1]
+            raise NoTarget(f"there's no number {word}")
+        try:
+            return _by_name(word, self.todo, commands)
+        except NoTarget:
+            if any(_starts(word, t) for t in self.dropped) and not any(_starts(word, t) for t in self.todo):
+                raise NoTarget(f"'{word}' isn't in the queue now: restore it first") from None
+            raise
+
+
+def _starts(word: str, target: str) -> bool:
+    return target.lower().startswith(word.lower())
+
+
+def _by_name(word: str, targets: list[str], commands: set[str] = frozenset()) -> str:
+    """The full name, else the part before the first dot, else the start of just one name."""
+    if word in targets:
+        return word
+    found = [t for t in targets if t.split(".")[0].lower() == word.lower()]
+    if not found:
+        found = [t for t in targets if _starts(word, t)]
+        like = sorted(c for c in commands if c.startswith(word.lower()))
+        if found and like:
+            raise NoTarget(f"'{word}' could be {like[0]} or {found[0]}: type more of it")
+    if not found:
+        raise NoTarget(f"'{word}' isn't a command or a target here" if commands else f"no target here is called '{word}'")
+    if len(found) > 1:
+        raise NoTarget(f"'{word}' fits {', '.join(found[:5])}{' and more' if len(found) > 5 else ''}: type more of it")
+    return found[0]

@@ -358,7 +358,9 @@ class Terminal:
     def answer(self, gate) -> str | None:
         """One line from the human; None if the terminal is gone."""
         bar = BAR[gate.risk]
-        if gate.queue:
+        if gate.pick:
+            hint = ["Hit Enter for all, or a ", ("number or name", "cyan"), " for just one · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
+        elif gate.queue:
             hint = ["Hit Enter to accept, or: ", ("2 1 3", "cyan"), " (new order) · ", ("move 3 1", "cyan"), " · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
         elif gate.by_hand:
             hint = ["Type ", (gate.want, "bold")] if gate.want else ["Hit Enter"]

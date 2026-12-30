@@ -34,6 +34,9 @@ sage-flow log                                          # the latest one's log
 journalctl -t sage-flow                                # the system log
 ```
 
+A run starts with the list of targets. Enter takes them all; a number or a name
+(`2`, `router2`) runs just that one.
+
 In the example, router2 and router3 go wrong on purpose. At any question, `?` lists
 what else you can type, and `plan` shows where you are. Ctrl-C during a task opens a
 menu. With `-v` the output of every task scrolls by while it runs. Logs are in

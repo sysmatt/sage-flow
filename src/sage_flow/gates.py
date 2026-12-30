@@ -22,6 +22,9 @@ COMMANDS = {
     "note TEXT": "put a remark in the log",
 }
 QUEUE_COMMANDS = ("list", "move N TO", "drop N", "restore NAME")
+QUEUE_WORDS = {c.split()[0] for c in COMMANDS} | {"?"}      # a target with such a name needs "run" in front
+PICKING = {"3 or NAME": "run just this target, right away. The start of its name will do",
+           "3 5": "only these, in this order", "run NAME": "the same, also for a name that's a command"}
 # Answers that only some gates take. Listed so that no text to type can be one of them.
 OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old", "problem"}
 TAKEN = {c.split()[0] for c in COMMANDS} | OPTION_WORDS | {"?"}
@@ -55,6 +58,7 @@ class Gate:
     command: str = ""              # for "show"
     badge: bool = True             # show the risk
     queue: bool = False            # this gate is about the queue itself
+    pick: bool = False             # and a target's number or name runs just that one
     busy: bool = False             # a task is running meanwhile
     by_hand: bool = False          # the human did the work, and says whether it's done
 
@@ -142,7 +146,13 @@ class Desk:
         self.screen.gate(gate)
         self.screen.queue(self)
         while True:
+            gate.pick = first and len(self.queue.todo) > 1
             ans = self.answer(gate)
+            if first and (reply := self.queue.pick(ans, QUEUE_WORDS)):
+                self.queue_reply(reply)
+                if not reply.start:
+                    continue
+                ans = ""
             if ans == "":
                 if first and not self.queue.todo:
                     self.screen.warn("The queue is empty: restore a target, or stop")
@@ -151,7 +161,8 @@ class Desk:
                 self.save()
                 return
             if ans == "?":
-                self.screen.help({**{c: COMMANDS[c] for c in gate.commands}, "2 1 3": "a whole new order"})
+                self.screen.help({**(PICKING if first else {"2 1 3": "a whole new order"}),
+                                  **{c: COMMANDS[c] for c in gate.commands}})
             elif ans == "stop" and first:
                 raise Stop
             elif ans == "plan" and first:
@@ -177,6 +188,9 @@ class Desk:
             self.log("queue", "now: " + (", ".join(todo) or "(empty)") + (f"; not in it: {', '.join(out)}" if out else ""),
                      queue=list(todo))
             self.save()
+        if reply.start:
+            self.screen.say(f"Only {todo[0]}")
+            return
         self.screen.queue(self)
         last = [t for t in todo if t in self.flow.target_notes and self.flow.target_notes[t].last]
         for t in last:

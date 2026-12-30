@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import PROMPT, Session
 
+from sage_flow.gates import QUEUE_WORDS
 from sage_flow.process import Command, plain
 from sage_flow.targets import Queue
 
@@ -240,3 +241,45 @@ def test_queue():
     assert q.command("1 2").problem and q.command("move 1 9").problem and q.command("drop").problem
     assert q.command("move c 1").changed and q.todo == ["c", "a", "b"]
     assert q.command("drop 1 b").changed and q.todo == ["a"] and q.dropped == ["c", "b"]
+
+
+HOSTS = ["lab1.x", "echo.x", "echo2.x", "stone.x", "list.x", "Barn.x"]
+
+
+@pytest.mark.parametrize("text, todo", [
+    ("2", ["echo.x"]), ("lab1.x", ["lab1.x"]), ("lab1", ["lab1.x"]), ("la", ["lab1.x"]), ("echo", ["echo.x"]),
+    ("barn", ["Barn.x"]), ("run list", ["list.x"]), ("run 3", ["echo2.x"]), ("ston", ["stone.x"]),
+    ("3 lab1", ["echo2.x", "lab1.x"]), ("echo2,echo", ["echo2.x", "echo.x"]), ("6 5 4 3 2 1", HOSTS[::-1])])
+def test_pick(text, todo):
+    q = Queue(list(HOSTS))
+    r = q.pick(text, QUEUE_WORDS)
+    assert r.changed and r.start == (len(todo) == 1) and q.todo == todo and sorted(q.todo + q.dropped) == sorted(HOSTS)
+
+
+@pytest.mark.parametrize("text, why", [
+    ("ec", "fits echo.x, echo2.x"), ("st", "could be status or stone.x"), ("7", "no number 7"), ("0", "no number 0"),
+    ("ab1", "isn't a command or a target"), ("1 lab1", "twice"), ("run", "which one"), ("run x", "isn't|called"), ("1 zz", "'zz'")])
+def test_pick_nothing(text, why):
+    q = Queue(list(HOSTS))
+    r = q.pick(text, QUEUE_WORDS)
+    assert re.search(why, r.problem) and not r.changed and q == Queue(HOSTS)
+
+
+def test_pick_leaves_commands_alone():
+    q = Queue(list(HOSTS))
+    assert all(q.pick(x, QUEUE_WORDS) is None for x in ("", "list", "stop", "drop 1", "note lab1", "skip"))
+    assert q.command("drop lab1 ston").changed and q.command("restore sto").changed and q.todo[-1] == "stone.x"
+    assert "restore it first" in q.pick("lab1", QUEUE_WORDS).problem and "fits" in q.command("drop ec").problem
+    assert q.command("move barn 1").changed and q.todo[0] == "Barn.x"
+
+
+def test_one_target_starts_right_away(session):
+    s = session(THREE).send("zz", "b", "YES").end()
+    assert s.code == 0 and s.changed == ["b"] and "'zz' isn't a command or a target here" in s.text and "Only b" in s.text
+    assert s.state["targets"] == {"a": "dropped", "b": "completed", "c": "dropped"}
+
+
+def test_several_targets_are_shown_first(session):
+    s = session(THREE).send("3 1", "?", "", "YES", "", "YES").end()
+    assert s.code == 0 and s.changed == ["c", "a"] and s.state["targets"]["b"] == "dropped"
+    assert "not in the queue: b" in s.text and "c should be last: far away" in s.text and "run just this target" in s.text
