@@ -78,6 +78,29 @@ def targets_text(flow: Flow) -> str:
     return "given when run" if flow.uses_target else "none"
 
 
+class Rows:
+    """Lines of a plan. The risks go in one column, so nothing is printed before all of them are known."""
+
+    WIDEST = 60      # a longer title pushes its own risk to the right, not everybody's
+
+    def __init__(self):
+        self.lines: list[tuple[Text, Text | None]] = []
+
+    def print(self, line: Text | str = "", aligned: Text | None = None) -> None:
+        self.lines.append((Text.from_markup(line) if isinstance(line, str) else line, aligned))
+
+    def heading(self, title: str) -> None:
+        self.print()
+        self.print(Text(title, "bold"), Text(f" {'Risk':<9}To go on", "dim"))
+
+    def show(self, con: Console) -> None:
+        column = max((n for left, right in self.lines if right and (n := left.cell_len) <= self.WIDEST), default=0) + 2
+        for left, right in self.lines:
+            if right:
+                left = Text.assemble(left, " " * max(column - left.cell_len, 2), right)
+            con.print(left)
+
+
 def flow_plan(con: Console, flow: Flow, known: dict | None = None, marks: dict[str, tuple[str, str]] | None = None) -> None:
     """known: real values, during a run. marks: a symbol and style by task id."""
     known, marks = known or {}, marks or {}
@@ -97,31 +120,33 @@ def flow_plan(con: Console, flow: Flow, known: dict | None = None, marks: dict[s
     titles = {"before": "Once, before the first target",
               "each": "For each target" if flow.uses_target or flow.targets or flow.group else "Once",
               "after": "Once, at the end"}
+    out = Rows()
     if flow.backout:
-        con.print()
-        _action(con, flow.backout, each, Text("  ↩ Backout: ", "bold"))
+        out.heading("If a task fails")
+        _action(out, flow.backout, each, Text("  ↩ Backout: ", "bold"))
     for phase, title in titles.items():
         tasks = flow.phase(phase)
         if not tasks:
             continue
-        con.print(f"\n[bold]{title}[/]")
+        out.heading(title)
         for n, t in enumerate(tasks, 1):
-            _task(con, n, t, each if phase == "each" else values, marks.get(t.id, (" ", "")))
+            _task(out, n, t, each if phase == "each" else values, marks.get(t.id, (" ", "")))
+    out.show(con)
 
 
-def _task(con: Console, n: int, t: Task, values: dict, mark: tuple[str, str]) -> None:
-    _action(con, t, values, Text.assemble(mark, (f" {n:>2}  ", "dim")))
+def _task(out: Rows, n: int, t: Task, values: dict, mark: tuple[str, str]) -> None:
+    _action(out, t, values, Text.assemble(mark, (f" {n:>2}  ", "dim")))
     if isinstance(t.rehearse, Action):
-        _action(con, t.rehearse, values, Text("      In a rehearsal: ", "dim"), pad=8)
+        _action(out, t.rehearse, values, Text("      In a rehearsal: ", "dim"), pad=8)
     elif t.rehearse == "run":
-        con.print("      [dim]Also runs in a rehearsal[/]")
+        out.print("      [dim]Also runs in a rehearsal[/]")
     if t.clears_backout:
-        con.print("      [yellow]No way back from here on[/]")
+        out.print("      [yellow]No way back from here on[/]")
     elif t.backout:
-        _action(con, t.backout, values, Text("      ↩ Backout from here on: ", "bold"), pad=8)
+        _action(out, t.backout, values, Text("      ↩ Backout from here on: ", "bold"), pad=8)
 
 
-def _other(con: Console, a: Action, values: dict, pad: int) -> None:
+def _other(out: Rows, a: Action, values: dict, pad: int) -> None:
     """What the flow that's handed over to does, further in."""
     flow, sp = a.other, " " * pad
     theirs = {**flow.vars, **{k: render(v, values) for k, v in a.pass_vars.items()}, "state_dir": "<state_dir>"}
@@ -130,31 +155,31 @@ def _other(con: Console, a: Action, values: dict, pad: int) -> None:
     theirs["target"] = values["target"] if ours else "<target>"
     theirs["targets"] = [theirs["target"]] if ours else flow.targets or ["<target>"]
     if flow.takes_targets and not ours:
-        con.print(Text.assemble(sp, ("  targets: ", "dim"), targets_text(flow)))
+        out.print(Text.assemble(sp, ("  targets: ", "dim"), targets_text(flow)))
     if flow.backout:
-        _action(con, flow.backout, theirs, Text(f"{sp}  ↩ Backout: ", "bold"), pad + 5)
+        _action(out, flow.backout, theirs, Text(f"{sp}  ↩ Backout: ", "bold"), pad + 5)
     for n, t in enumerate(flow.tasks, 1):
-        _action(con, t, theirs, Text(f"{sp}  {n:>2}  ", "dim"), pad + 6)
+        _action(out, t, theirs, Text(f"{sp}  {n:>2}  ", "dim"), pad + 6)
         if t.clears_backout:
-            con.print(f"{sp}      [yellow]No way back from here on[/]")
+            out.print(f"{sp}      [yellow]No way back from here on[/]")
         elif t.backout:
-            _action(con, t.backout, theirs, Text(f"{sp}      ↩ Backout from here on: ", "bold"), pad + 8)
+            _action(out, t.backout, theirs, Text(f"{sp}      ↩ Backout from here on: ", "bold"), pad + 8)
 
 
-def _action(con: Console, a: Action, values: dict, lead: Text, pad: int = 6) -> None:
+def _action(out: Rows, a: Action, values: dict, lead: Text, pad: int = 6) -> None:
     sp = " " * pad
     answer = {"zero": "runs without asking", "low": "Enter"}.get(a.risk) or \
         "type " + (render(a.confirm, values) if a.confirm else str(ANSWERS[a.risk]))
-    con.print(Text.assemble(lead, (render(a.title, values), "bold"), "  ", (f" {a.risk} ", RISK_STYLE[a.risk]),
-                            (f"  {answer}", "dim")))
+    out.print(Text.assemble(lead, (render(a.title, values), "bold")),
+              Text.assemble((f" {a.risk} ", RISK_STYLE[a.risk]), " " * (8 - len(a.risk)), (answer, "dim")))
     if a.run is not None:
-        con.print(Text.assemble(sp, ("$ ", "dim"), command_text(render_command(a.run, values)).replace("\n", f"\n{sp}  ")))
+        out.print(Text.assemble(sp, ("$ ", "dim"), command_text(render_command(a.run, values)).replace("\n", f"\n{sp}  ")))
     elif a.flow is not None:
         extra = "".join(f" {k}={render(v, values)}" for k, v in a.pass_vars.items())
-        con.print(Text.assemble(sp, ("→ flow ", "dim"), a.flow, extra))
+        out.print(Text.assemble(sp, ("→ flow ", "dim"), a.flow, extra))
         if a.other:
-            _other(con, a, values, pad)
+            _other(out, a, values, pad)
     else:
-        con.print(Text.assemble(sp, ("by hand: ", "dim"), render(a.manual or "", values).replace("\n", f"\n{sp}")))
+        out.print(Text.assemble(sp, ("by hand: ", "dim"), render(a.manual or "", values).replace("\n", f"\n{sp}")))
         if a.until is not None:
-            con.print(Text.assemble(sp, ("done when: ", "dim"), command_text(render_command(a.until, values)).replace("\n", f"\n{sp}  ")))
+            out.print(Text.assemble(sp, ("done when: ", "dim"), command_text(render_command(a.until, values)).replace("\n", f"\n{sp}  ")))

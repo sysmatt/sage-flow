@@ -174,3 +174,25 @@ def test_show_runs_nothing(tmp_path, capsys):
     f = write(tmp_path / "f.yml", task("risk: zero, run: [touch, '%s/ran']" % tmp_path))
     assert main(["plan", str(f)]) == 0
     assert "touch" in capsys.readouterr().out and not (tmp_path / "ran").exists()
+
+
+def test_the_plan_lines_up(tmp_path, capsys):
+    (tmp_path / "f.yml").write_text("""
+name: t
+backout: {title: Undo, risk: medium, run: ['true']}
+each:
+  - {id: a, title: A, risk: zero, run: ['true']}
+  - id: b
+    title: A longer title
+    risk: extreme
+    confirm: erase it
+    run: ['true']
+    rehearse: {title: Something else, risk: low, run: ['true']}
+""")
+    assert main(["plan", "--no-color", str(tmp_path / "f.yml")]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    risks = [(x, r) for x in lines for r in (" medium ", " zero ", " extreme ", " low ") if r in x]
+    assert len(risks) == 4 and len({x.index(r) for x, r in risks}) == 1
+    heads = [x for x in lines if "Risk" in x]
+    assert len(heads) == 2 and {x.index("Risk") for x in heads} == {risks[0][0].index("medium")}
+    assert {x.index("To go on") for x in heads} == {next(x for x, _ in risks if "erase it" in x).index("type erase it")}
