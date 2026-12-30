@@ -253,7 +253,8 @@ HOSTS = ["lab1.x", "echo.x", "echo2.x", "stone.x", "list.x", "Barn.x"]
 def test_pick(text, todo):
     q = Queue(list(HOSTS))
     r = q.pick(text, QUEUE_WORDS)
-    assert r.changed and r.start == (len(todo) == 1) and q.todo == todo and sorted(q.todo + q.dropped) == sorted(HOSTS)
+    assert r.changed and r.start == (len(todo) == 1) and not q.dropped
+    assert q.todo == todo + [t for t in HOSTS if t not in todo]
 
 
 @pytest.mark.parametrize("text, why", [
@@ -274,12 +275,32 @@ def test_pick_leaves_commands_alone():
 
 
 def test_one_target_starts_right_away(session):
-    s = session(THREE).send("zz", "b", "YES").end()
-    assert s.code == 0 and s.changed == ["b"] and "'zz' isn't a command or a target here" in s.text and "Only b" in s.text
-    assert s.state["targets"] == {"a": "dropped", "b": "completed", "c": "dropped"}
+    s = session(THREE).send("zz", "b", "YES", "", "YES", "stop").end()
+    assert s.code == 3 and s.changed == ["b", "a"] and "'zz' isn't a command or a target here" in s.text
+    assert "b first, 2 more in the queue" in s.text and "Next: a" in s.text and "Next: c" in s.text
+    assert s.state["targets"] == {"a": "completed", "b": "completed", "c": "queued"}
 
 
 def test_several_targets_are_shown_first(session):
-    s = session(THREE).send("3 1", "?", "", "YES", "", "YES").end()
-    assert s.code == 0 and s.changed == ["c", "a"] and s.state["targets"]["b"] == "dropped"
-    assert "not in the queue: b" in s.text and "c should be last: far away" in s.text and "run just this target" in s.text
+    s = session(THREE).send("3 1", "?", "", "YES", "", "YES", "", "YES").end()
+    assert s.code == 0 and s.changed == ["c", "a", "b"]
+    assert "c should be last: far away" in s.text and "the others stay in the queue" in s.text
+
+
+def test_pick_between_targets(session):
+    s = session(THREE.replace("[a, b, c]", "[a, b, c, d]")).send(
+        "", "YES", "list", "zz", "?", "c", "YES", "2 1", "", "YES", "1", "YES").end()
+    assert s.code == 0 and s.changed == ["a", "c", "d", "b"]
+    assert "c first, 2 more in the queue" in s.text and "c should be last" in s.text and "Next: d" in s.text
+
+
+def test_after_a_failure_a_pick_still_needs_yes(session):
+    s = session(THREE.replace("changed]}", "nofile]}")).send("", "YES", "skip", "yes", "c", "", "yes", "YES", "skip", "yes", "stop").end()
+    assert s.changed == ["a", "c"] and "Next: b" in s.text and "Next: c" in s.text
+
+
+def test_untouched_targets_are_one_line_in_the_end(session):
+    s = session(THREE, "--targets", "a,b,c,d,e,f,g").send("d", "YES", "stop").end()
+    end = s.text[s.text.rindex("Stopped"):]
+    assert "d  completed" in end and "6 still queued" in end and "a  queued" not in end and "Still to do: 6 targets" in s.text
+    assert "Queue: a, b, c, d, e, f, g" in s.log

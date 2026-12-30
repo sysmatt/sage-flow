@@ -189,7 +189,7 @@ def nested(session, tmp_path):
 
 
 def state(s, name):
-    d = next(d for d in (s.tmp / "state/sage/flow/runs").iterdir() if d.name.endswith(name))
+    d = min(d for d in (s.tmp / "state/sage/flow/runs").iterdir() if d.name.endswith(name))      # the first of them
     return json.loads((d / "state.json").read_text()), d.name
 
 

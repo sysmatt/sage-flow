@@ -23,8 +23,8 @@ COMMANDS = {
 }
 QUEUE_COMMANDS = ("list", "move N TO", "drop N", "restore NAME")
 QUEUE_WORDS = {c.split()[0] for c in COMMANDS} | {"?"}      # a target with such a name needs "run" in front
-PICKING = {"3 or NAME": "run just this target, right away. The start of its name will do",
-           "3 5": "only these, in this order", "run NAME": "the same, also for a name that's a command"}
+PICKING = {"3 or NAME": "do this target now, the others stay in the queue. The start of its name will do",
+           "3 5": "these first, in this order", "run NAME": "the same, also for a name that's a command"}
 # Answers that only some gates take. Listed so that no text to type can be one of them.
 OPTION_WORDS = {"retry", "verify", "backout", "back", "leave", "wait", "kill", "continue", "queued", "keep", "new", "old", "problem"}
 TAKEN = {c.split()[0] for c in COMMANDS} | OPTION_WORDS | {"?"}
@@ -58,7 +58,7 @@ class Gate:
     command: str = ""              # for "show"
     badge: bool = True             # show the risk
     queue: bool = False            # this gate is about the queue itself
-    pick: bool = False             # and a target's number or name runs just that one
+    pick: int = 0                  # how many targets there are to choose from, by number or name
     busy: bool = False             # a task is running meanwhile
     by_hand: bool = False          # the human did the work, and says whether it's done
 
@@ -90,7 +90,8 @@ class Desk:
     def ask(self, gate: Gate, until_changed: bool = False) -> str:
         """Repeats until there's a real answer: "go", or one of the gate's options.
 
-        With until_changed it also returns, with "changed", when the queue did.
+        With until_changed it also returns, with "changed", when the queue did. Picking
+        one target is a "go" where Enter would be one too.
         """
         how = [f"Type {gate.want or 'Enter'} to go on"] if gate.want is not None else []
         self.log("gate", "\n".join([(f"{gate.risk} risk: " if gate.badge else "") + gate.title, *gate.body]
@@ -108,8 +109,14 @@ class Desk:
                 self.log("chosen", f"{ans}: {gate.options[ans]}")
                 return ans
             word, _, rest = ans.partition(" ")
-            if ans == "?":
-                self.screen.help({**gate.options, **{c: COMMANDS[c] for c in gate.commands if c not in gate.options}})
+            if gate.pick and (reply := self.queue.pick(ans, QUEUE_WORDS)):
+                self.queue_reply(reply)
+                if reply.start and gate.want == "":
+                    return "go"
+                if reply.changed:
+                    return "changed"
+            elif ans == "?":
+                self.screen.help({**gate.options, **(PICKING if gate.pick else {}), **{c: COMMANDS[c] for c in gate.commands if c not in gate.options}})
             elif ans == "stop" and "stop" in words:
                 raise Stop
             elif ans == "skip" and "skip" in words:
@@ -146,7 +153,7 @@ class Desk:
         self.screen.gate(gate)
         self.screen.queue(self)
         while True:
-            gate.pick = first and len(self.queue.todo) > 1
+            gate.pick = len(self.queue.todo) if first else 0
             ans = self.answer(gate)
             if first and (reply := self.queue.pick(ans, QUEUE_WORDS)):
                 self.queue_reply(reply)
@@ -189,9 +196,9 @@ class Desk:
                      queue=list(todo))
             self.save()
         if reply.start:
-            self.screen.say(f"Only {todo[0]}")
-            return
-        self.screen.queue(self)
+            self.screen.say(f"{todo[0]} first" + (f", {len(todo) - 1} more in the queue" if len(todo) > 1 else ""))
+        else:
+            self.screen.queue(self)
         last = [t for t in todo if t in self.flow.target_notes and self.flow.target_notes[t].last]
         for t in last:
             if any(x not in last for x in todo[todo.index(t) + 1:]):

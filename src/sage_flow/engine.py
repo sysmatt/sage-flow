@@ -225,11 +225,12 @@ class Engine(Desk):
         while self.queue.todo:
             t = self.queue.todo[0]
             risk = "medium" if ended in BAD and riskier("medium", self.flow.between) else self.flow.between
-            body = ["Still to do: " + ", ".join(self.queue.todo)]
+            n = len(self.queue.todo)
+            body = ["Still to do: " + (", ".join(self.queue.todo) if n <= 5 else f"{n} targets")]
             if t in self.flow.target_notes and self.flow.target_notes[t].note:
                 body.append(f"{t}: {self.flow.target_notes[t].note}")
             if self.ask(Gate(f"Next: {t}", risk, self.answer_for(risk, None), body,
-                             commands=self.commands("skip", "show")), until_changed=True) == "go":
+                             commands=self.commands("skip", "show"), pick=n), until_changed=True) == "go":
                 return
 
     # --- the tasks of one target ---

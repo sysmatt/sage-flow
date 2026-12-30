@@ -109,15 +109,17 @@ A flow may also have no targets. Its chain then runs once.
    2  router2
    3  router3   last: the jump host's own connection goes through it
 
-  Hit Enter for all, or a number or name for just one · drop 2 · ?
+  Hit Enter to start, or a number or name to do that one now · drop 2 · ?
 ```
 
-**What you type there becomes the queue, in that order.** **[Matt]** One target
-starts right away, and the others are dropped: `2` or `router2`. With several, the
-new queue is shown and Enter accepts it: `3 1`. Until the first task with a risk
-nothing asks again, but that one names the target.
+**A number or a name means: this one now, the others stay in the queue.** **[Matt]**
+It works here and at the gate between targets, so the human can go through the list
+in any order, one pick at a time. `2` or `router2` starts right away; until the first
+task with a risk nothing asks again, but that one names the target. `3 1` puts these
+two first, and the new queue is shown and asked about again. After a target that
+went wrong, the pick becomes the next one, and still needs `yes`.
 
-A name can be shortened, there and in `drop`, `move` and `restore`. The first that
+A name can be shortened, for a pick and in `drop`, `move` and `restore`. The first that
 fits: the full name, the part before the first dot, the start of just one name.
 Never the middle of a name. If it fits several, or could be the start of a command,
 nothing happens and it's asked again. Commands win over names; `run NAME` takes a
@@ -149,7 +151,8 @@ it's asked again, so that Enter always means the target it names. **[proposed]**
 | `backing out` | The backout is running | becomes `backout failed` |
 | `backout failed` | Needs a human | offered, from the start |
 
-Dropped targets leave the queue but stay in the log.
+Dropped targets leave the queue but stay in the log. In the summary at the end, more
+than three that are still queued, or dropped, are one line: "38 still queued".
 
 ## The flow file
 

@@ -79,7 +79,7 @@ class Queue:
     dropped: list[str] = field(default_factory=list)
 
     def pick(self, text: str, commands: set[str]) -> Reply | None:
-        """Only these targets, in this order. None if it starts with a command.
+        """These targets first, in this order, then the others. None if it starts with a command.
 
         'run' in front takes any name, also one that's a command.
         """
@@ -97,8 +97,7 @@ class Queue:
             return Reply(str(e))
         if len(set(found)) < len(found):
             return Reply("the same target twice")
-        self.dropped += [t for t in self.todo if t not in found]
-        self.todo[:] = found
+        self.todo[:] = found + [t for t in self.todo if t not in found]
         return Reply(changed=True, start=len(found) == 1)
 
     def command(self, text: str) -> Reply | None:

@@ -128,7 +128,7 @@ class Terminal:
         style = {"finished": "bold green", "failed": "bold red"}.get(result, "bold yellow")
         self.line(" ", ({"finished": "Finished", "failed": "Failed"}.get(result, "Stopped"), style),
                   (" (rehearsal)", "yellow") if engine.rehearsal else "")
-        self.status(engine)
+        self.status(engine, short=True)
         self.line((f"   Log: {engine.record.dir / 'log.txt'}\n", "dim"))
 
     # --- tasks ---
@@ -358,8 +358,11 @@ class Terminal:
     def answer(self, gate) -> str | None:
         """One line from the human; None if the terminal is gone."""
         bar = BAR[gate.risk]
-        if gate.pick:
-            hint = ["Hit Enter for all, or a ", ("number or name", "cyan"), " for just one · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
+        if gate.pick > 1:
+            hint = ["Type ", (gate.want, "bold")] if gate.want else ["Hit Enter"]
+            hint += [" to start, or a " if gate.queue else " to go on, or a ", ("number or name", "cyan"),
+                     " to do that one now · " if gate.queue else " to do another · ",
+                     *([("drop 2", "cyan")] if gate.queue else [("list", "cyan"), " · ", ("stop", "cyan")]), " · ", ("?", "cyan")]
         elif gate.queue:
             hint = ["Hit Enter to accept, or: ", ("2 1 3", "cyan"), " (new order) · ", ("move 3 1", "cyan"), " · ", ("drop 2", "cyan"), " · ", ("?", "cyan")]
         elif gate.by_hand:
@@ -435,10 +438,17 @@ class Terminal:
         if engine.queue.dropped:
             self.line((f"       not in the queue: {', '.join(engine.queue.dropped)}", "dim"))
 
-    def status(self, engine):
-        for t, s in engine.states.items():
+    def status(self, engine, short: bool = False):
+        """Every target. In short: only a number for those that weren't touched, if they're many."""
+        states = engine.states
+        many = [x for x in ("queued", "dropped") if short and list(states.values()).count(x) > 3]
+        for t, s in states.items():
+            if s not in many:
+                sym, style = SYMBOL[s]
+                self.line("   ", (sym, style), f" {t}  ", (s, "dim"))
+        for s in many:
             sym, style = SYMBOL[s]
-            self.line("   ", (sym, style), f" {t}  ", (s, "dim"))
+            self.line("   ", (sym, style), f" {list(states.values()).count(s)} {'still queued' if s == 'queued' else s}")
 
     def plan(self, engine):
         """The whole flow, with a mark for what's done and where we are."""
