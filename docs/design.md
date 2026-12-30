@@ -1,7 +1,9 @@
 # sage-flow: design
 
 Status: 2026-12-29. The screen is approved (`docs/mockup.py`), and flow files can be
-read and checked. Running them comes next.
+read and checked. They also run, with
+retry, verify, backout and resume. Tasks done by hand, interactive ones and handoffs
+come next.
 
 Each section says what's settled: **[Matt]** is a decision by Matt,
 **[proposed]** is a suggestion waiting for a yes. Open questions are at the end.
@@ -76,7 +78,8 @@ Every gate also takes commands, and `?` lists the ones that work at that gate.
 | `drop`, `restore` | Take a target out of the queue, or put a dropped one back |
 | `skip` | Leave this target and go to the next |
 | `stop` | End the run here; it can be resumed |
-| `status` | Every target and task so far |
+| `plan` | The whole flow, with a mark for what's done and where we are **[Matt]** |
+| `status` | Every target so far |
 | `show` | The exact command the next task runs |
 | `output` | Full output of the last task |
 | `note <text>` | Put a remark in the log |
@@ -129,8 +132,9 @@ it's asked again, so that Enter always means the target it names. **[proposed]**
 | `failed` | A task failed, and no backout was run | offered |
 | `stopped` | The human stopped partway through its chain | offered |
 | `interrupted` | sage-flow itself died; the last task's outcome is **unknown** | offered, with a warning |
-| `backed out` | Failed, and the backout worked | offered |
-| `backout failed` | Needs a human | offered, with a warning |
+| `backed out` | Failed, and the backout worked | offered, from the start |
+| `backing out` | The backout is running | becomes `backout failed` |
+| `backout failed` | Needs a human | offered, from the start |
 
 Dropped targets leave the queue but stay in the log.
 
@@ -359,10 +363,11 @@ takes over its result. **[proposed]**
 ## Stopping, dying and resuming
 
 - **Ctrl-C** never kills a task straight away. Killing an upgrade halfway is the
-  worst outcome, so it opens a gate while the task keeps running: `wait`,
-  `reorder`, `stop after this task`, or `kill` (needs `yes`). That also makes
-  `reorder` possible at any time, not only between tasks. Tasks run in their own session so
-  the terminal's Ctrl-C doesn't reach them.
+  worst outcome, so it opens a menu while the task keeps running: `wait`, `stop`
+  (after this task), or `kill` (needs `YES`). It takes the queue commands too, so
+  `reorder` is possible at any time. The menu closes by itself when the task ends.
+  Tasks run in their own session, so the terminal's Ctrl-C doesn't reach them.
+- **A task over its `timeout`** opens the same menu, and again after the same time.
 - **Lost connection** (SSH drops, terminal closed): sage-flow finishes the current
   task, saves its result, and stops before the next one. Running in `tmux` is still
   better.
@@ -382,6 +387,13 @@ starts with the queue gate as always:
   2  retry the failed ones from the start, then the rest
   3  only the ones never tried: router3
 ```
+
+Details **[proposed]**:
+
+- A target that failed goes on at the same gate as before: `retry`, `verify`,
+  `backout`. Often that's `retry` with a fixed flow, or `verify` after a power cut.
+- After a backout the target starts from the beginning.
+- Targets that aren't chosen can still be put back with `restore`.
 
 Two traps **[proposed]**:
 
@@ -454,8 +466,12 @@ Runs are also logged to the system log. **[Matt]** How **[proposed]**:
   where there's no journald; rsyslog picks it up either way.
 - It gets every event: start and end of the run, each gate, what was typed, each
   command, pass or fail, backouts. Failures at a higher priority.
-- Command output stays in the run's own log, and the first entry says where that is.
-  It can be long, and more people and machines can read the system log.
+- Whether command output goes there too is a setting, `syslog`: `events` (default) or
+  `full`. **[Matt: configurable]** It can be set for one run (`--syslog full`), in a
+  flow, or in the config files; the first of these that's set wins. The default leaves
+  it out, since it can be long and more people and machines can read the system log.
+- The first entry says where the run's own log is. That one always has everything.
+- Output of `sensitive` tasks is in neither.
 
 ## On screen
 
@@ -497,10 +513,10 @@ spinner and symbols (`✔ ✘ ▲ ◌`), sage-vitals' brackets and colors.
 
 ```
 sage-flow list                    known flows, from all the known places
-sage-flow show <flow>             its chain, risks and commands
+sage-flow plan <flow>             its chain, risks and commands (also: show)
 sage-flow check <file>            validate
 sage-flow run <flow|file>         the real thing, or --rehearse
-    --targets a,b  --limit PATTERN  -e key=value
+    --targets a,b  --limit PATTERN  -e key=value  --syslog full
 sage-flow runs                    earlier runs and how they ended
 sage-flow resume [run]            the latest unfinished one by default
 sage-flow log [run]               read a run's log
@@ -509,7 +525,7 @@ sage-flow log [run]               read a run's log
 `list` and running a one-off file from the command line: **[Matt]**. The rest is
 proposed.
 
-Exit codes: 0 all targets completed, 1 something failed, 2 wrong usage or an invalid
+Exit codes: 0 finished and nothing failed, 1 something failed, 2 wrong usage or an invalid
 flow, 3 stopped by the human with work left.
 
 ## Files
@@ -565,8 +581,8 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 1. Agree on this document
 2. Mock-up of the screen: done, `docs/mockup.py`
 3. Flow file: loading, validation, `list`, `show`, `check`: built
-4. Engine: chain, gates, queue, rehearsal, log and state, with fake flows
-5. Failures: retry, verify, backout, Ctrl-C, resume
+4. Engine: chain, gates, queue, rehearsal, log and state, with fake flows: built
+5. Failures: retry, verify, backout, Ctrl-C, resume: built
 6. `manual`, `interactive`, handoff to another flow
 7. First real flow: the MikroTik upgrade, rehearsed on test1. In `sysmatt-deploy`
    that needs playbooks that upgrade or reboot one router without questions, a
@@ -576,8 +592,7 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 
 ## Open questions
 
-- **Q1. Does the system log get every event, or command output as well?** Proposed:
-  events only.
+None right now.
 
 ## Decisions
 
@@ -598,5 +613,6 @@ can't operate sage-flow itself, since that takes a terminal. **[proposed]**
 | 2026-12-29 | Rich for the screen; `sysmatt-deploy/flows/` is a catalog path |
 | 2026-12-29 | `verify`: a failed change may continue if the checks after it pass |
 | 2026-12-29 | `state_dir`: per target, empty at the start, for passing data between tasks |
+| 2026-12-29 | `plan` shows the whole flow, at every gate and on the command line |
 | 2026-12-29 | The screen looks like the mock-up |
-| 2026-12-29 | Runs also go to the system log |
+| 2026-12-29 | Runs also go to the system log; whether with full output is configurable |

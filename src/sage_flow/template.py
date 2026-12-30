@@ -7,7 +7,8 @@ import jinja2
 
 RESERVED = ("target", "targets", "state_dir")
 
-_env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
+_env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False,
+                          trim_blocks=True, lstrip_blocks=True)      # a line with only {% if %} leaves nothing behind
 _env.filters["quote"] = lambda v: shlex.quote(str(v))
 
 
@@ -24,6 +25,11 @@ def render(text: str, values: dict) -> str:
         raise TemplateError(f"undefined variable: {e.message}") from None
     except Exception as e:   # a filter can raise anything
         raise TemplateError(f"template: {type(e).__name__}: {e}") from None
+
+
+def command_text(command: list[str] | str | None) -> str:
+    """As it could be pasted into a shell."""
+    return command.rstrip() if isinstance(command, str) else shlex.join(command or [])
 
 
 def render_command(command: list[str] | str, values: dict) -> list[str] | str:

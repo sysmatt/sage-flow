@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 RISKS = ("zero", "low", "medium", "high", "extreme")
+SYSLOG = ("events", "full")
 PHASES = ("before", "each", "after")
 
 # What the human types to go on. None: runs without asking, or (extreme) the
@@ -73,6 +74,7 @@ class Flow:
     target_notes: dict[str, TargetNote] = field(default_factory=dict)
     between: str = "low"                  # risk of the gate between two targets
     vars: dict[str, str | None] = field(default_factory=dict)   # None: has to be given
+    syslog: str | None = None             # events or full; None: as configured
     backout: Action | None = None
     tasks: list[Task] = field(default_factory=list)
     uses_target: bool = False

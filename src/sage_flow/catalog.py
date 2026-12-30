@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from sage_flow.loader import Loaded, Problem, load, read_yaml
-from sage_flow.model import Action, Flow
+from sage_flow.model import SYSLOG, Action, Flow
 
 SUFFIXES = (".yml", ".yaml")
 
@@ -19,6 +19,7 @@ class CatalogError(Exception):
 class Config:
     flow_paths: list[Path] = field(default_factory=list)
     ansible_config: Path | None = None
+    syslog: str = "events"
 
 
 def _dirs() -> tuple[Path, Path]:
@@ -41,7 +42,7 @@ def read_config() -> Config:
         if not isinstance(data, dict):
             raise CatalogError(f"{path}: has to hold settings such as flow_paths")
         for k in data:
-            if k not in ("flow_paths", "ansible_config"):
+            if k not in ("flow_paths", "ansible_config", "syslog"):
                 raise CatalogError(f"{path}: unknown setting '{k}'")
         dirs = data.get("flow_paths", [])
         if not isinstance(dirs, list) or not all(isinstance(d, str) for d in dirs):
@@ -49,6 +50,9 @@ def read_config() -> Config:
         cfg.flow_paths += [_absolute(d, path, "flow_paths") for d in dirs]
         if data.get("ansible_config") is not None:
             cfg.ansible_config = _absolute(str(data["ansible_config"]), path, "ansible_config")
+        cfg.syslog = data.get("syslog", cfg.syslog)
+        if cfg.syslog not in SYSLOG:
+            raise CatalogError(f"{path}: syslog has to be {' or '.join(SYSLOG)}")
     return cfg
 
 
@@ -76,6 +80,9 @@ class Catalog:
 
     def twins(self, name: str) -> list[Loaded]:
         return [e for e in self.entries if self.name_of(e) == name]
+
+    def has(self, loaded: Loaded) -> bool:
+        return any(e.path.resolve() == loaded.path.resolve() for e in self.entries)
 
     def get(self, what: str) -> Loaded:
         """A flow by name, or by file if it looks like one."""

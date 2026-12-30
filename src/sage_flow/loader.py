@@ -11,14 +11,14 @@ from pathlib import Path
 
 import yaml
 
-from sage_flow.model import PHASES, RISKS, Action, Flow, Task, TargetNote, riskier
+from sage_flow.model import PHASES, RISKS, SYSLOG, Action, Flow, Task, TargetNote, riskier
 from sage_flow.template import RESERVED, TemplateError, render, render_command
 
 ACTION_KEYS = {"title", "risk", "run", "manual", "until", "flow", "with", "confirm", "ask", "if_stopped",
                "timeout", "output", "interactive", "sensitive"}
 TASK_KEYS = ACTION_KEYS | {"id", "rehearse", "backout", "baseline"}
 BACKOUT_KEYS = (ACTION_KEYS | {"rehearse"}) - {"manual", "until"}
-FLOW_KEYS = {"name", "description", "workdir", "targets", "target_notes", "between", "vars", "backout", *PHASES}
+FLOW_KEYS = {"name", "description", "workdir", "targets", "target_notes", "between", "vars", "syslog", "backout", *PHASES}
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 VAR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 UNITS = {"s": 1, "m": 60, "h": 3600}
@@ -80,13 +80,14 @@ def read_yaml(path: Path):
         raise ValueError(f"line {mark.line + 1}: {text}" if mark else text) from None
 
 
-def load(path: Path) -> Loaded:
+def load(path: Path, original: Path | None = None) -> Loaded:
+    """original: where the file comes from, if this is a run's copy of it."""
     path = Path(path).expanduser()
     try:
         data = read_yaml(path)
     except ValueError as e:
         return Loaded(path, problems=[Problem("", str(e))])
-    return _Reader(path).read(data)
+    return _Reader(original or path).read(data)
 
 
 class _Reader:
@@ -175,6 +176,9 @@ class _Reader:
             self.error("", f"workdir {flow.workdir} doesn't exist")
         self.targets(data, flow)
         self.variables(data, flow)
+        flow.syslog = data.get("syslog")
+        if flow.syslog is not None and flow.syslog not in SYSLOG:
+            self.error("", f"'syslog' has to be {' or '.join(SYSLOG)}")
         flow.between = self.risk(data, "", "low", "low", key="between")
         if flow.between == "extreme" and data.get("between") == "extreme":
             self.error("", "'between' can't be extreme: there's no text to type")
@@ -296,7 +300,7 @@ class _Reader:
             if d["output"] not in ("show", "log"):
                 self.error(where, "'output' has to be show or log")
             a["show_output"] = d["output"] == "show"
-        if a["sensitive"] and a["show_output"]:
+        if a["sensitive"] and a.get("show_output"):
             self.error(where, "'sensitive' output can't be shown")
         if "confirm" in d:
             a["confirm"] = self.text(d, "confirm", where)

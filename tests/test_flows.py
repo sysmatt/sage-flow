@@ -167,5 +167,5 @@ def test_check_exit_codes(tmp_path, capsys):
 
 def test_show_runs_nothing(tmp_path, capsys):
     f = write(tmp_path / "f.yml", task("risk: zero, run: [touch, '%s/ran']" % tmp_path))
-    assert main(["show", str(f)]) == 0
+    assert main(["plan", str(f)]) == 0
     assert "touch" in capsys.readouterr().out and not (tmp_path / "ran").exists()

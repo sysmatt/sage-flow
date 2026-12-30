@@ -1,8 +1,6 @@
 """Everything that draws. The look comes from docs/mockup.py."""
 from __future__ import annotations
 
-import shlex
-
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
@@ -10,7 +8,7 @@ from rich.text import Text
 from sage_flow.catalog import Catalog
 from sage_flow.loader import Loaded
 from sage_flow.model import ANSWERS, Action, Flow, Task
-from sage_flow.template import render, render_command
+from sage_flow.template import command_text, render, render_command
 
 RISK_STYLE = {"zero": "green", "low": "cyan", "medium": "yellow", "high": "bold red",
               "extreme": "bold white on red"}
@@ -21,14 +19,29 @@ def console(no_color: bool = False, stderr: bool = False) -> Console:
     return Console(no_color=True if no_color else None, highlight=False, stderr=stderr, soft_wrap=True)
 
 
-def command_text(command: list[str] | str) -> str:
-    return command.rstrip() if isinstance(command, str) else shlex.join(command)
-
-
 def problems(con: Console, loaded: Loaded) -> None:
     for p in loaded.problems:
         sym, style = ("▲", "yellow") if p.warning else ("✘", "bold red")
         con.print(Text.assemble("  ", (sym, style), " ", (p.where + ": " if p.where else "", "bold"), p.text))
+
+
+def past_runs(con: Console, runs: list) -> None:
+    table = Table(box=None, padding=(0, 2, 0, 0), header_style="dim", pad_edge=False)
+    for col in ("", "RUN", "RESULT", "TARGETS"):
+        table.add_column(col, overflow="fold")
+    for d, s in runs:
+        result = s.get("result") or "didn't end"
+        sym, style = {"finished": ("✔", "green"), "failed": ("✘", "bold red"), "stopped": ("■", "yellow")}.get(result, ("?", "yellow"))
+        states = list((s.get("targets") or {}).values())
+        counts = ", ".join(f"{states.count(x)} {x}" for x in dict.fromkeys(states))
+        table.add_row(Text(sym, style), Text(d.name), Text(result + (" (rehearsal)" if s.get("rehearsal") else ""), style), counts)
+    con.print(table, soft_wrap=False)
+
+
+def show_diff(con: Console, diff: list[str]) -> None:
+    for x in diff:
+        style = "green" if x.startswith("+") else "red" if x.startswith("-") else "cyan" if x.startswith("@") else "dim"
+        con.print(Text("  " + x, style))
 
 
 def verdict(con: Console, loaded: Loaded, quiet: bool = False) -> None:
@@ -64,9 +77,11 @@ def targets_text(flow: Flow) -> str:
     return "given when run" if flow.uses_target else "none"
 
 
-def flow_plan(con: Console, flow: Flow) -> None:
+def flow_plan(con: Console, flow: Flow, known: dict | None = None, marks: dict[str, tuple[str, str]] | None = None) -> None:
+    """known: real values, during a run. marks: a symbol and style by task id."""
+    known, marks = known or {}, marks or {}
     con.print(Text.assemble((flow.name, "bold cyan"), "  ", flow.description))
-    rows = [("File", str(flow.path)), ("Runs in", str(flow.workdir)), ("Targets", targets_text(flow))]
+    rows = [("File", str(flow.path)), ("Runs in", str(flow.workdir)), ("Targets", ", ".join(known.get("targets", [])) or targets_text(flow))]
     rows += [("Variable", f"{k} = {v}" if v is not None else f"{k} (has to be given: -e {k}=...)")
              for k, v in flow.vars.items()]
     for k, v in rows:
@@ -76,25 +91,25 @@ def flow_plan(con: Console, flow: Flow) -> None:
 
     values = {k: f"<{k}>" if v is None else v for k, v in flow.vars.items()}
     values["targets"] = flow.targets or ["<target>"]
+    values |= known
+    each = {"target": "<target>", "state_dir": "<state_dir>", **values}
     titles = {"before": "Once, before the first target",
               "each": "For each target" if flow.uses_target or flow.targets or flow.group else "Once",
               "after": "Once, at the end"}
     if flow.backout:
         con.print()
-        _action(con, flow.backout, {**values, "target": "<target>", "state_dir": "<state_dir>"},
-                Text("  ↩ Backout: ", "bold"))
+        _action(con, flow.backout, each, Text("  ↩ Backout: ", "bold"))
     for phase, title in titles.items():
         tasks = flow.phase(phase)
         if not tasks:
             continue
         con.print(f"\n[bold]{title}[/]")
-        here = {**values, "target": "<target>", "state_dir": "<state_dir>"} if phase == "each" else values
         for n, t in enumerate(tasks, 1):
-            _task(con, n, t, here)
+            _task(con, n, t, each if phase == "each" else values, marks.get(t.id, (" ", "")))
 
 
-def _task(con: Console, n: int, t: Task, values: dict) -> None:
-    _action(con, t, values, Text(f"  {n:>2}  ", "dim"))
+def _task(con: Console, n: int, t: Task, values: dict, mark: tuple[str, str]) -> None:
+    _action(con, t, values, Text.assemble(mark, (f" {n:>2}  ", "dim")))
     if isinstance(t.rehearse, Action):
         _action(con, t.rehearse, values, Text("      In a rehearsal: ", "dim"), pad=8)
     elif t.rehearse == "run":

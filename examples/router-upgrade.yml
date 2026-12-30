@@ -1,4 +1,6 @@
 # A pretend router upgrade. Every task is bin/fake-task, so nothing is touched.
+# router2's upgrade reports a failure although it worked: try "verify".
+# router3 comes back without one of its links: try "backout".
 name: example-router-upgrade
 description: Pretend to upgrade three routers, one at a time
 
@@ -39,7 +41,13 @@ each:
       The router's network goes down, and everything behind it.
     if_stopped: the router is backed up, nothing else was changed.
     timeout: 20m
-    run: [bin/fake-task, --every, "2", downloading, "installing, the router reboots", waiting for the router, it's back]
+    run: |
+      touch {{ state_dir | quote }}/upgraded
+      bin/fake-task --every 2 "downloading" "installing, the router reboots" "waiting for the router"
+      {% if target == 'router2' %}
+      bin/fake-task --fail "ERROR: Received SSH_MSG_DISCONNECT: 11:shutdown/reboot"
+      {% endif %}
+      echo "RouterOS {{ version }}"
     rehearse:
       title: Plain reboot
       risk: medium
@@ -52,12 +60,24 @@ each:
       ask: Installs the old RouterOS and restores the backup taken before.
       run: [bin/fake-task, --every, "2", downgrading, restoring the settings]
 
+  - id: versions-after
+    title: Versions after
+    risk: zero
+    run: [bin/fake-task, "{{ target }}: RouterOS {{ version }}, current"]
+
   - id: after
     title: Tests after
     risk: zero
     rehearse: run
     timeout: 12m
     run: |
-      bin/fake-task "tunnel answers" "3 ports with a link"
-      test "$(cat {{ state_dir | quote }}/ports)" = "ether1 ether3 ether5"
+      bin/fake-task "tunnel answers"
+      ports="ether1 ether3 ether5"
+      {% if target == 'router3' %}
+      if test -e {{ state_dir | quote }}/upgraded; then ports="ether1 ether5"; fi
+      {% endif %}
+      before=$(cat {{ state_dir | quote }}/ports)
+      echo "links before: $before"
+      echo "links now:    $ports"
+      test "$ports" = "$before"
       echo "Everything that worked before works again"
