@@ -110,6 +110,9 @@ def test_the_menu_holds_back_scrolling(session):
 def test_the_prompt_blinks(session):
     s = session(THREE, "--targets", "a").send("stop").end()
     assert "\x1b[1;5m" in s.raw and s.raw.count("\x1b[1 q") == s.raw.count("\x1b[0 q") > 0
+    # Each answered prompt is drawn again, steady; after a long answer from further up.
+    s = session(THREE, "--targets", "a").send("note " + "x" * 100, "stop").end()
+    assert re.findall(r"\x1b\[(\d)A\r\x1b\[6C\x1b\[1;\d+m▶\x1b\[0m\x1b\[\1B\r", s.raw) == ["2", "1"]
     s = session(THREE, "--targets", "a", "--no-color").send("stop").end()
     assert "\x1b[1;5m" not in s.raw and " q" not in s.raw and "▶" in s.raw
 

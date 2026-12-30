@@ -11,6 +11,7 @@ import threading
 import time
 import tty
 
+from rich.cells import cell_len
 from rich.console import Console, Group
 from rich.live import Live
 from rich.rule import Rule
@@ -376,6 +377,7 @@ class Terminal:
             # \001 and \002 keep readline from counting the codes between them.
             prompt = f"  \001\033[{ANSI[bar]}m\002┗━━ \001\033[1;5m\002▶\001\033[0m\002 "
         while True:
+            shown = False
             try:
                 self.line("  ", ("┃ ", bar), *hint)
                 # Whatever was typed before the question was on screen isn't an answer to it.
@@ -384,14 +386,19 @@ class Terminal:
                 self._cursor(BLINKING if colored else b"")
                 if self.menu and self.ended:
                     raise TaskEnded
-                return input(prompt).strip()
+                shown = True
+                ans = input(prompt)
+                self._steady(bar, ans, colored)
+                return ans.strip()
             except TaskEnded:
                 self.asking = False
                 print()
+                self._steady(bar, readline.get_line_buffer() if readline else "", colored and shown)
                 self.say("The task has ended")
                 raise
             except KeyboardInterrupt:
                 print()
+                self._steady(bar, readline.get_line_buffer() if readline else "", colored and shown)
                 self.warn("Nothing is running. To end the run, type stop")
                 if gate.queue and "stop" not in gate.commands:
                     self.say("(after leaving this list with Enter)")
@@ -400,6 +407,13 @@ class Terminal:
             finally:
                 self.asking = False
                 self._cursor(USUAL if colored else b"")
+
+    def _steady(self, bar: str, typed: str, colored: bool):
+        """The question is answered: draw its triangle again, without the blinking. The cursor is on the line below."""
+        rows, rest = divmod(len("  ┗━━ ▶ ") + cell_len(typed), self.con.width)
+        if colored and rest:        # an answer that just fills a row: no telling where the cursor went
+            up = rows + 1
+            self._write(f"\033[{up}A\r\033[6C\033[1;{ANSI[bar]}m▶\033[0m\033[{up}B\r".encode())
 
     def _cursor(self, shape: bytes):
         """The text console doesn't know these, and its cursor blinks anyway."""

@@ -74,7 +74,8 @@ class Session:
 
     @property
     def text(self):
-        return re.sub(r"\x1b\[[0-9;?]* ?[A-Za-z]|[\x01\x02]", "", self.raw).replace("\r\n", "\n")
+        raw = re.sub(r"\x1b\[\dA\r\x1b\[6C[^▶]*▶\x1b\[0m\x1b\[\dB\r", "", self.raw)      # a triangle that stops blinking
+        return re.sub(r"\x1b\[[0-9;?]* ?[A-Za-z]|[\x01\x02]", "", raw).replace("\r\n", "\n")
 
     @property
     def dir(self):
