@@ -57,7 +57,7 @@ class Outcome:
         return "passed" if self.ok else self.how if self.how else "killed" if self.killed else f"failed, exit code {self.code}"
 
 
-def tidy(lines: list[str], most: int = 15) -> list[str]:
+def tidy(lines: list[str], most: int = 40) -> list[str]:
     """For a question: no empty lines around it, and not too many."""
     while lines and not lines[0].strip():
         lines = lines[1:]
@@ -371,7 +371,8 @@ class Engine(Desk):
             hidden = ["(withheld: this task is marked sensitive)"] if action.sensitive else found
             text = [*hidden, *([""] if text else []), *text]
         if action.manual is not None:
-            text += ["By hand:", *(f"  {x}" for x in action.manual.splitlines())]
+            text += ["", *action.manual.splitlines()] if found else \
+                ["By hand:", *(f"  {x}" for x in action.manual.splitlines())]
             if action.until is None:
                 options = {"problem": "it can't be done, or didn't work: shows what you can do next"}
             else:

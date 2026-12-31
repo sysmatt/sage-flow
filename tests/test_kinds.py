@@ -352,6 +352,13 @@ def test_unless_runs_again_on_retry(session):
     assert s.code == 0 and "not needed" in s.text
 
 
+def test_unless_with_a_long_answer(session):
+    flow = (UNLESS % "seq -f 'line %g' 50; false").replace("run: echo {{ target }} >> changed", "manual: Look at it.").replace("    ask: Reboots it.\n", "")
+    s = session(flow, "--targets", "a").send("", "YES").end()
+    assert s.code == 0 and "┃ (10 earlier lines are in the log)\n  ┃ line 11\n" in s.text
+    assert "┃ line 50\n  ┃ \n  ┃ Look at it.\n" in s.text and "By hand" not in s.text
+
+
 def test_unless_in_a_rehearsal(session):
     s = session(UNLESS % "touch looked", "--targets", "a", rehearse=True).send("", "").end()
     assert s.code == 0 and not (s.tmp / "looked").exists() and "not needed if: touch looked" in s.text
