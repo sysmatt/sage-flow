@@ -233,15 +233,15 @@ def test_notes_from_the_inventory(session, tmp_path):
     assert """
   ┃   1  a
   ┃      • first
-  ┃        > inv/a.yml:3
+  ┃        ↳ inv/a.yml:3
   ┃      • second
-  ┃        > inv/a.yml:3
+  ┃        ↳ inv/a.yml:3
   ┃   2  b
   ┃   3  c
   ┃      • slow
-  ┃        > inv/c.yml:3
+  ┃        ↳ inv/c.yml:3
   ┃      • far away
-  ┃        > f.yml
+  ┃        ↳ f.yml
 """ in s.text
     assert "a: first (from inv/a.yml:3)" in s.log
 
@@ -262,7 +262,7 @@ def test_notes_after_resume(session, tmp_path):
 
 def test_long_notes_stay_in_the_frame(session, tmp_path):
     s = session(THREE.replace("far away", "word " * 40)).send("stop").end()
-    text = s.text[s.text.rindex("3  c"):s.text.rindex("> f.yml")]
+    text = s.text[s.text.rindex("3  c"):s.text.rindex("↳ f.yml")]
     assert text.count("word") == 40 and all(x.startswith("  ┃ ") and len(x) <= 80 for x in text.splitlines()[1:])
 
 

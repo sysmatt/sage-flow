@@ -109,7 +109,7 @@ A flow may also have no targets. Its chain then runs once.
   ┃   2  router2
   ┃   3  router3
   ┃      • Do the others first. They're reached through it
-  ┃        > inventory/host_vars/router3.yml:4
+  ┃        ↳ inventory/host_vars/router3.yml:4
   ┃
   ┃ Hit Enter to start, or a number or name to do that one now · drop 2 · ?
   ┗━━ ▶

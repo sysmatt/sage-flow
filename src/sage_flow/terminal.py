@@ -353,7 +353,7 @@ class Terminal:
                 x.rstrip()
                 self.framed(pad, ("• " if n == 0 else "  ", "yellow"), x)
             if note.source:
-                self.framed(pad, "  ", (f"> {note.source}", "dim"))
+                self.framed(pad, "  ", (f"↳ {note.source}", "dim"))
 
     def gate(self, gate):
         bar = self.bar = BAR[gate.risk]

@@ -114,7 +114,7 @@ def flow_plan(con: Console, flow: Flow, known: dict | None = None, marks: dict[s
         for n in flow.notes_for(t):
             con.print(Text.assemble((f"  {'Note':<10}", "dim"), t, ": ", n.text))
             if n.source:
-                con.print(Text.assemble(" " * 12, (f"> {n.source}", "dim")), soft_wrap=True)
+                con.print(Text.assemble(" " * 12, (f"↳ {n.source}", "dim")), soft_wrap=True)
 
     values = {k: f"<{k}>" if v is None else v for k, v in flow.vars.items()}
     values["targets"] = flow.targets or ["<target>"]
