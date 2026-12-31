@@ -84,6 +84,9 @@ class Command:
         with selectors.DefaultSelector() as sel, p.stdout:
             sel.register(fd, selectors.EVENT_READ)
             while True:
+                # Asked before waiting for output: its last lines can come just after that.
+                if ended is None and p.poll() is not None:
+                    ended = time.monotonic()
                 data = None
                 if sel.select(TICK):
                     data = os.read(fd, 65536)
@@ -93,10 +96,8 @@ class Command:
                 if data == b"":
                     break
                 # Something it left in the background can keep the pipe open forever.
-                if p.poll() is not None:
-                    ended = ended or time.monotonic()
-                    if data is None or time.monotonic() - ended > LINGER:
-                        break
+                if ended and (data is None or time.monotonic() - ended > LINGER):
+                    break
         for line in lines.last():
             on_line(line)
         return self.wait(on_tick)
@@ -155,6 +156,8 @@ class Interactive(Command):
         with selectors.DefaultSelector() as sel:
             sel.register(self.master, selectors.EVENT_READ)
             while True:
+                if ended is None and self.process.poll() is not None:
+                    ended = time.monotonic()
                 data = None
                 if sel.select(TICK):
                     try:
@@ -170,10 +173,8 @@ class Interactive(Command):
                 on_tick()
                 if data == b"":
                     break
-                if self.process.poll() is not None:
-                    ended = ended or time.monotonic()
-                    if data is None or time.monotonic() - ended > LINGER:
-                        break
+                if ended and (data is None or time.monotonic() - ended > LINGER):
+                    break
         for line in lines.last():
             on_line(line)
         code = self.wait(on_tick)

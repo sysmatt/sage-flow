@@ -10,6 +10,7 @@ from sage_flow.gates import Gate, Stop
 from sage_flow.loader import Loaded, load
 from sage_flow.model import Flow
 from sage_flow.record import Locks, Record, lock_names, past_runs, read_state, run_folder, unfinished
+from sage_flow.targets import host_notes
 
 
 def state_of(name: str) -> dict:
@@ -38,6 +39,7 @@ def reopen(name: str, catalog: Catalog, screen, held: set[str] = frozenset(), gi
         flow = choose_flow(engine, old, new, diff) if new is not None else old.flow
         engine.flow = flow
         engine.values |= variables(flow, given, state["values"])
+        flow.host_notes = host_notes(flow, list(state["targets"]), catalog.cfg.ansible_config)
         if flow is not old.flow:
             engine.record.replace_flow(flow.path)
 

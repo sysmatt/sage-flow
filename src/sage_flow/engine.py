@@ -21,7 +21,7 @@ from sage_flow.model import Action, Flow, Task, riskier
 from sage_flow.process import Command, Interactive, Until
 from sage_flow.record import (ERR, NOTICE, WARNING, Locked, Locks, Record, lock_names, read_state,
                               run_folder, unfinished)
-from sage_flow.targets import TargetError, resolve
+from sage_flow.targets import TargetError, host_notes, resolve
 from sage_flow.template import TemplateError, action_text, command_text, render, render_command
 
 KEEP = 5000        # lines of the last task's output kept for "output"
@@ -227,9 +227,7 @@ class Engine(Desk):
             risk = "medium" if ended in BAD and riskier("medium", self.flow.between) else self.flow.between
             n = len(self.queue.todo)
             body = ["Still to do: " + (", ".join(self.queue.todo) if n <= 5 else f"{n} targets")]
-            if t in self.flow.target_notes and self.flow.target_notes[t].note:
-                body.append(f"{t}: {self.flow.target_notes[t].note}")
-            if self.ask(Gate(f"Next: {t}", risk, self.answer_for(risk, None), body,
+            if self.ask(Gate(f"Next: {t}", risk, self.answer_for(risk, None), body=body, notes=self.flow.notes_for(t),
                              commands=self.commands("skip", "show"), pick=n), until_changed=True) == "go":
                 return
 
@@ -398,6 +396,7 @@ class Engine(Desk):
             else:
                 handed = self.target if self.target is not None and flow.takes_targets else None
                 targets = resolve(flow, handed, None, self.catalog.cfg.ansible_config)
+                flow.host_notes = host_notes(flow, targets, self.catalog.cfg.ansible_config)
                 locks = Locks(lock_names(flow, targets), self.held)
                 record = Record.new(flow.name, flow.path,
                                     "full" if self.record.full_syslog else flow.syslog or self.catalog.cfg.syslog)

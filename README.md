@@ -37,6 +37,10 @@ journalctl -t sage-flow                                # the system log
 A run starts with the list of targets. Enter starts with the first; a number or a name
 (`2`, `router2`) does that one now. It asks again before every next target.
 
+Notes in that list come from the flow's `target_notes`. If the targets are an Ansible
+group, also from the inventory: `sage_flow_note_<anything>: text`, for a host or a
+group. Each shows the file it comes from.
+
 In the example, router2 and router3 go wrong on purpose. At any question, `?` lists
 what else you can type, and `plan` shows where you are. Ctrl-C during a task opens a
 menu. With `-v` the output of every task scrolls by while it runs. Logs are in

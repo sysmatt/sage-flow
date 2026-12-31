@@ -104,12 +104,15 @@ A flow may also have no targets. Its chain then runs once.
 **The first gate of every run is the queue.** **[Matt]** Enter accepts it:
 
 ```
-  Queue
-   1  router1
-   2  router2
-   3  router3   last: the jump host's own connection goes through it
-
-  Hit Enter to start, or a number or name to do that one now · drop 2 · ?
+  ┏━━ Queue
+  ┃   1  router1
+  ┃   2  router2
+  ┃   3  router3
+  ┃      • Do the others first. They're reached through it
+  ┃        > inventory/host_vars/router3.yml:4
+  ┃
+  ┃ Hit Enter to start, or a number or name to do that one now · drop 2 · ?
+  ┗━━ ▶
 ```
 
 **A number or a name means: this one now, the others stay in the queue.** **[Matt]**
@@ -128,8 +131,33 @@ target that's called like one.
 `reorder`, later in the run, only changes the order: there a number doesn't start
 anything.
 
-The remark on router3 comes from the flow's `target_notes`. A note with `last: true`
-warns when the human moves something behind it, but never refuses. **[proposed]**
+**Notes tell the human what to know about a target**, each with the file it comes
+from. **[Matt]** They're in the queue, and in the question before that target. They
+come from the flow's `target_notes`, and if its targets are a group, also from the
+Ansible inventory. What's true of a host whatever the operation goes there;
+`target_notes` is for what only matters to one flow.
+
+```yaml
+# group_vars/data_disks.yml
+sage_flow_note_disks: Has a data disk to unlock after a reboot
+# host_vars/router3.yml
+sage_flow_note_order: Do the others first. They're reached through it
+```
+
+There's no setting for the order, only notes. **[Matt]** An order is always before or
+after something specific, and the human knows the situation.
+
+- Every variable called `sage_flow_note` or `sage_flow_note_<anything>` counts, in the
+  order of their names, and then the flow's own note. Ansible doesn't merge variables:
+  if two groups set the same name, one of them is lost. So each note gets its own name.
+- The file and line come from a part of Ansible (2.19 and later) that isn't meant for
+  others. If it's missing, the notes are shown without them.
+- They're read with Ansible's `debug` module, which contacts no host. Only these
+  variables are asked for: `ansible-inventory` would hand over all of them, decrypted
+  secrets included. Jinja works in them, without facts.
+- If they can't be read, the run doesn't start: a missing warning would go unnoticed.
+- They're read again on resume. `sage-flow plan` runs nothing, so it doesn't show them;
+  `plan` during a run does.
 
 **There's always a gate between targets**, `Next: <target>`, so there is a regular
 moment to list, reorder, drop or stop, even in a chain of `zero` tasks. **[Matt]**
@@ -179,7 +207,7 @@ workdir: ~/workspace/sysmatt-deploy     # relative paths start here
 
 targets: { group: mikrotik_routers }
 target_notes:
-  router3: { last: true, note: the jump host's own connection goes through it }
+  router3: Do the others first. They're reached through it
 
 each:
   - id: versions

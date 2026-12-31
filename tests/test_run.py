@@ -1,4 +1,5 @@
 """Running flows: the real program in a pseudo-terminal, with pretend commands."""
+import json
 import os
 import re
 import signal
@@ -9,13 +10,13 @@ import pytest
 from conftest import PROMPT, Session
 
 from sage_flow.gates import QUEUE_WORDS
-from sage_flow.process import Command, plain
+from sage_flow.process import Command, Interactive, plain
 from sage_flow.targets import Queue
 
 THREE = """
 name: t
 targets: [a, b, c]
-target_notes: {c: {last: true, note: far away}}
+target_notes: {c: far away}
 each:
   - {id: look, title: Look, risk: zero, output: show, run: [echo, "looking at {{ target }}"]}
   - id: change
@@ -49,7 +50,7 @@ def test_only_the_exact_answer_confirms(session):
 def test_reorder_drop_restore(session):
     s = session(THREE).send("3 1 2", "drop b", "restore b", "restore z", "", "YES", "move 2 1", "", "YES", "drop 1").end()
     assert s.code == 0 and s.changed == ["c", "b"]
-    assert "c should be last: far away" in s.text and "Next: b" in s.text
+    assert "Next: b" in s.text
     assert s.state["targets"] == {"a": "dropped", "b": "completed", "c": "completed"}
 
 
@@ -88,6 +89,14 @@ def test_scrolling_output(session):
     s.end()
     assert s.code == 0 and s.text.count("▸ Loud") == s.text.count("│ first") == s.text.count("│ second") == 1
     assert "│ hush" not in s.text
+
+
+@pytest.mark.parametrize("make", [Command, lambda *a: Interactive(*a, lambda data: None)])
+def test_last_lines_that_come_just_before_the_end(tmp_path, make):
+    """Nothing to read yet, and by the time it's checked again the command has printed them and ended."""
+    out = []
+    assert make("sleep 0.15; echo last; exit 1", tmp_path, dict(os.environ)).run(out.append, lambda: time.sleep(0.4)) == 1
+    assert out == ["last"]
 
 
 def test_failure_after_scrolling(session):
@@ -185,13 +194,94 @@ def test_confirm_text_cannot_be_a_command(session):
     assert s.code == 2 and "is also a command" in s.text
 
 
-def test_group_and_limit(session, tmp_path):
+GROUP = THREE.replace("[a, b, c]", "{group: g}")
+
+
+def pretend_ansible(tmp_path, code=0, old=False, **hosts):
+    """Lists these hosts, and answers with their notes the way Ansible 2.20 does. An old one can't tell the files."""
+    answers = ""
+    for h, v in hosts.items():
+        if isinstance(v, dict):
+            msg = {"texts": v} | ({} if old else {"files": {k: f"{tmp_path}/inv/{h}.yml:3:19" for k in v}})
+            answers += f"{h} | SUCCESS => {json.dumps({'msg': msg}, indent=4)}\n"
+        else:
+            answers += f"{h} | FAILED! => {json.dumps({'msg': v}, indent=4)}\n"
+    (tmp_path / "answers").write_text(answers)
     fake = tmp_path / "bin/ansible"
-    fake.parent.mkdir()
-    fake.write_text('#!/bin/sh\necho "$@" > asked\nprintf "  hosts (2):\\n    h2\\n    h1\\n"\n')
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text(f"""#!/bin/bash
+echo "$1 $2 $3 $4" >> asked
+case $2 in
+    --list-hosts) printf '  hosts ({len(hosts)}):\\n'; printf '    %s\\n' {' '.join(hosts)} ;;
+    *) case "{old} $5" in True*_protomatter*) echo "no filter named 'ansible._protomatter.origin'" >&2; exit 2 ;; esac ;;&
+    *) cat answers; [ -s answers ] || echo '[WARNING]: No hosts matched, nothing to do' >&2; exit {code} ;;
+esac
+""")
     fake.chmod(0o755)
-    s = session(THREE.replace("[a, b, c]", "{group: g}"), "--limit", "h*").send("stop").end()
-    assert s.state["queue"] == ["h2", "h1"] and (tmp_path / "asked").read_text() == "g --list-hosts --limit h*\n"
+
+
+def test_group_and_limit(session, tmp_path):
+    pretend_ansible(tmp_path, h2={}, h1={})
+    s = session(GROUP, "--limit", "h*").send("stop").end()
+    assert s.state["queue"] == ["h2", "h1"]
+    assert (tmp_path / "asked").read_text() == "g --list-hosts --limit h*\nh2,h1 -m debug -a\n"
+
+
+def test_notes_from_the_inventory(session, tmp_path):
+    pretend_ansible(tmp_path, a={"sage_flow_note_z": "second", "sage_flow_note_b": "first\n"}, b={}, c={"sage_flow_note": "slow"})
+    s = session(GROUP).send("stop").end()
+    assert """
+  ┃   1  a
+  ┃      • first
+  ┃        > inv/a.yml:3
+  ┃      • second
+  ┃        > inv/a.yml:3
+  ┃   2  b
+  ┃   3  c
+  ┃      • slow
+  ┃        > inv/c.yml:3
+  ┃      • far away
+  ┃        > f.yml
+""" in s.text
+    assert "a: first (from inv/a.yml:3)" in s.log
+
+
+def test_notes_without_their_files(session, tmp_path):
+    pretend_ansible(tmp_path, old=True, a={"sage_flow_note": "slow"}, b={})
+    s = session(GROUP).send("stop").end()
+    assert "  ┃      • slow\n  ┃   2  b\n" in s.text
+
+
+def test_notes_after_resume(session, tmp_path):
+    pretend_ansible(tmp_path, a={}, b={"sage_flow_note": "old"})
+    session(GROUP).send("stop").end()
+    pretend_ansible(tmp_path, a={}, b={"sage_flow_note": "new"})
+    s = Session(tmp_path, "", resume=True).send("queued", "stop").end()
+    assert "2  b\n  ┃      • new\n" in s.text
+
+
+def test_long_notes_stay_in_the_frame(session, tmp_path):
+    s = session(THREE.replace("far away", "word " * 40)).send("stop").end()
+    text = s.text[s.text.rindex("3  c"):s.text.rindex("> f.yml")]
+    assert text.count("word") == 40 and all(x.startswith("  ┃ ") and len(x) <= 80 for x in text.splitlines()[1:])
+
+
+@pytest.mark.parametrize("code, answer, message", [
+    (2, "'nope' is undefined", "can't read the notes of a: 'nope' is undefined"),
+    (0, {"sage_flow_note": ["x"]}, "sage_flow_note of a has to be text"),
+    (0, {"sage_flow_note_x": 7}, "sage_flow_note_x of a has to be text"),
+    (4, {}, "can't read the notes of the targets"),
+])
+def test_notes_that_cannot_be_read(session, tmp_path, code, answer, message):
+    pretend_ansible(tmp_path, code, a=answer)
+    s = session(GROUP).end()
+    assert s.code == 2 and message in s.text and not (tmp_path / "state/sage/flow/runs").exists()
+
+
+def test_targets_the_inventory_does_not_know(session, tmp_path):
+    pretend_ansible(tmp_path)
+    s = session(GROUP, "--targets", "x,y").send("stop").end()
+    assert s.state["queue"] == ["x", "y"]
 
 
 def test_same_target_twice_at_once(session, tmp_path):
@@ -284,14 +374,14 @@ def test_one_target_starts_right_away(session):
 def test_several_targets_are_shown_first(session):
     s = session(THREE).send("3 1", "?", "", "YES", "", "YES", "", "YES").end()
     assert s.code == 0 and s.changed == ["c", "a", "b"]
-    assert "c should be last: far away" in s.text and "the others stay in the queue" in s.text
+    assert "the others stay in the queue" in s.text
 
 
 def test_pick_between_targets(session):
     s = session(THREE.replace("[a, b, c]", "[a, b, c, d]")).send(
         "", "YES", "list", "zz", "?", "c", "YES", "2 1", "", "YES", "1", "YES").end()
     assert s.code == 0 and s.changed == ["a", "c", "d", "b"]
-    assert "c first, 2 more in the queue" in s.text and "c should be last" in s.text and "Next: d" in s.text
+    assert "c first, 2 more in the queue" in s.text and "Next: d" in s.text
 
 
 def test_after_a_failure_a_pick_still_needs_yes(session):

@@ -6,7 +6,7 @@ description: Pretend to upgrade three routers, one at a time
 
 targets: [router1, router2, router3]
 target_notes:
-  router3: { last: true, note: the jump host's own connection goes through it }
+  router3: Do the others first. They're reached through it
 
 vars:
   version: "7.25.3"

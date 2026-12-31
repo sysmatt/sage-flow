@@ -48,6 +48,7 @@ def clock(seconds: float) -> str:
 class Terminal:
     def __init__(self, con: Console, quiet: bool = False, verbose: bool = False):
         self.con, self.quiet, self.verbose = con, quiet, verbose
+        self.bar = "cyan"          # the color of the last question's frame
         self.owner = None          # an interactive one that has the terminal right now
         self.held = bytearray()      # what it printed while a menu was open
         self.at_start = True         # its last output ended a line
@@ -341,23 +342,37 @@ class Terminal:
 
     # --- gates ---
 
+    def framed(self, *parts):
+        self.line("  ", ("┃ ", self.bar), *parts)
+
+    def notes(self, notes, indent: int = 0):
+        """Wrapped within the frame. The file stays in one piece, to be copied."""
+        pad = " " * indent
+        for note in notes:
+            for n, x in enumerate(Text(note.text).wrap(self.con, max(self.width - indent - 6, 20))):
+                x.rstrip()
+                self.framed(pad, ("• " if n == 0 else "  ", "yellow"), x)
+            if note.source:
+                self.framed(pad, "  ", (f"> {note.source}", "dim"))
+
     def gate(self, gate):
-        bar = BAR[gate.risk]
+        bar = self.bar = BAR[gate.risk]
         self.con.print()
         if gate.queue:
             self.line("  ", ("┏━━ ", bar), (gate.title, "bold"))
             return
         badge = [(f" {gate.risk.upper()} RISK ", RISK_STYLE[gate.risk]), " "] if gate.badge else []
         self.line("  ", ("┏━━ ", bar), *badge, (gate.title, "bold"))
+        self.notes(gate.notes)
         for x in gate.body:
-            self.line("  ", ("┃ ", bar), x)
+            self.framed(x)
         if gate.if_stopped:
-            self.line("  ", ("┃", bar))
-            self.line("  ", ("┃ ", bar), ("If you stop here: ", "dim"), gate.if_stopped)
+            self.framed()
+            self.framed(("If you stop here: ", "dim"), gate.if_stopped)
 
     def answer(self, gate) -> str | None:
         """One line from the human; None if the terminal is gone."""
-        bar = BAR[gate.risk]
+        bar = self.bar = BAR[gate.risk]
         if gate.pick > 1:
             hint = ["Type ", (gate.want, "bold")] if gate.want else ["Hit Enter"]
             hint += [" to start, or a " if gate.queue else " to go on, or a ", ("number or name", "cyan"),
@@ -427,16 +442,16 @@ class Terminal:
 
     def queue(self, engine):
         for i, t in enumerate(engine.queue.todo, 1):
-            note = engine.flow.target_notes.get(t)
             at = engine.progress_of(t)
             tasks = engine.flow.phase("each")
             start = f"   from {tasks[at].title}" if 0 < at < len(tasks) else ""
-            text = ": ".join(x for x in ("last" if note and note.last else "", note.note if note else "") if x)
-            self.line(f"  {i:>3}  ", (t, "bold"), (start, "cyan"), (f"   {text}", "dim"))
+            self.framed(f"{i:>3}  ", (t, "bold"), (start, "cyan"))
+            self.notes(engine.flow.notes_for(t), 5)
         if not engine.queue.todo:
-            self.line(("       (empty)", "dim"))
+            self.framed(("     (empty)", "dim"))
         if engine.queue.dropped:
-            self.line((f"       not in the queue: {', '.join(engine.queue.dropped)}", "dim"))
+            self.framed((f"     not in the queue: {', '.join(engine.queue.dropped)}", "dim"))
+        self.framed()
 
     def status(self, engine, short: bool = False):
         """Every target. In short: only a number for those that weren't touched, if they're many."""

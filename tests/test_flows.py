@@ -83,7 +83,7 @@ def test_refused(tmp_path, settings, expected):
     ("name: [", "line "),
     (GOOD + "  - {id: a, risk: zero, run: ['true']}\n", "same id"),
     (GOOD + "targets: [x, x]\n", "twice"),
-    (GOOD + "targets: [x]\ntarget_notes: {y: {last: true}}\n", "isn't one of the targets"),
+    (GOOD + "targets: [x]\ntarget_notes: {y: far}\n", "isn't one of the targets"),
     (GOOD + "vars: {target: x}\n", "set by sage-flow"),
     (GOOD + "workdir: /no/such/place\n", "doesn't exist"),
     (GOOD + "between: zero\n", "low or higher"),

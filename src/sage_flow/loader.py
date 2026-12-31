@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from sage_flow.model import PHASES, RISKS, SYSLOG, Action, Flow, Task, TargetNote, riskier
+from sage_flow.model import PHASES, RISKS, SYSLOG, Action, Flow, Note, Task, riskier, short_path
 from sage_flow.template import RESERVED, TemplateError, render, render_command
 
 ACTION_KEYS = {"title", "risk", "run", "manual", "until", "flow", "with", "confirm", "ask", "if_stopped",
@@ -208,17 +208,15 @@ class _Reader:
             self.error("targets", "has to be a list of names, or {group: <Ansible group>}")
         notes = data.get("target_notes", {})
         if not isinstance(notes, dict):
-            self.error("target_notes", "has to be {target: {note: text, last: true}}")
+            self.error("target_notes", "has to be {target: text}")
             return
         for t, n in notes.items():
-            where = f"target_notes › {t}"
-            if not isinstance(n, dict):
-                self.error(where, "has to be {note: text, last: true}")
+            if not isinstance(n, str) or not n.strip():
+                self.error(f"target_notes › {t}", "has to be text")
                 continue
-            self.keys(n, {"note", "last"}, where)
-            flow.target_notes[str(t)] = TargetNote(self.text(n, "note", where), self.flag(n, "last", where))
+            flow.target_notes[str(t)] = [Note(" ".join(n.split()), short_path(flow.path, flow.workdir))]
             if flow.targets is not None and t not in flow.targets:
-                self.error(where, "isn't one of the targets")
+                self.error(f"target_notes › {t}", "isn't one of the targets")
 
     def variables(self, data, flow):
         v = data.get("vars", {})

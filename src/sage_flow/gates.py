@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sage_flow.model import ANSWERS, Flow, Task
+from sage_flow.model import ANSWERS, Flow, Note, Task
 from sage_flow.record import NOTICE, Record
 from sage_flow.targets import Queue, Reply
 
@@ -61,6 +61,11 @@ class Gate:
     pick: int = 0                  # how many targets there are to choose from, by number or name
     busy: bool = False             # a task is running meanwhile
     by_hand: bool = False          # the human did the work, and says whether it's done
+    notes: list[Note] = field(default_factory=list)      # about the target
+
+
+def logged(note: Note) -> str:
+    return note.text + (f" (from {note.source})" if note.source else "")
 
 
 class Desk:
@@ -94,7 +99,7 @@ class Desk:
         one target is a "go" where Enter would be one too.
         """
         how = [f"Type {gate.want or 'Enter'} to go on"] if gate.want is not None else []
-        self.log("gate", "\n".join([(f"{gate.risk} risk: " if gate.badge else "") + gate.title, *gate.body]
+        self.log("gate", "\n".join([(f"{gate.risk} risk: " if gate.badge else "") + gate.title, *map(logged, gate.notes), *gate.body]
                                    + ([f"If you stop here: {gate.if_stopped}"] if gate.if_stopped else [])
                                    + how + ([f"Options: {', '.join(gate.options)}"] if gate.options else [])),
                  risk=gate.risk, want=gate.want)
@@ -148,7 +153,8 @@ class Desk:
         self.screen.say("Noted in the log")
 
     def queue_gate(self, title: str, first: bool = False):
-        self.log("gate", f"{title}: " + ", ".join(self.queue.todo))
+        self.log("gate", "\n".join([f"{title}: " + ", ".join(self.queue.todo),
+                                    *(f"{t}: {logged(n)}" for t in self.queue.todo for n in self.flow.notes_for(t) if first)]))
         gate = Gate(title, queue=True, commands=[*QUEUE_COMMANDS, "note TEXT", *(["plan", "stop"] if first else [])])
         self.screen.gate(gate)
         self.screen.queue(self)
@@ -199,11 +205,6 @@ class Desk:
             self.screen.say(f"{todo[0]} first" + (f", {len(todo) - 1} more in the queue" if len(todo) > 1 else ""))
         else:
             self.screen.queue(self)
-        last = [t for t in todo if t in self.flow.target_notes and self.flow.target_notes[t].last]
-        for t in last:
-            if any(x not in last for x in todo[todo.index(t) + 1:]):
-                note = self.flow.target_notes[t].note
-                self.screen.warn(f"{t} should be last" + (f": {note}" if note else "") + ". Your call")
 
     def answer(self, gate: Gate) -> str:
         if self.record.broken:

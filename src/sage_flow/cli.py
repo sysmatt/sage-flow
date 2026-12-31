@@ -13,7 +13,7 @@ from sage_flow.engine import Engine, PlanError
 from sage_flow.gates import Interrupted, Stop
 from sage_flow.model import SYSLOG
 from sage_flow.record import Locked, Locks, Record, lock_names, past_runs
-from sage_flow.targets import TargetError, resolve
+from sage_flow.targets import TargetError, host_notes, resolve
 from sage_flow.terminal import Terminal
 
 
@@ -60,6 +60,7 @@ def cmd_run(args, con, err) -> int:
     values = variables(flow, args.var)
     targets = resolve(flow, args.targets, args.limit, cfg.ansible_config)
     need_terminal()
+    flow.host_notes = host_notes(flow, targets, cfg.ansible_config)
     locks = Locks(lock_names(flow, targets))
     record = Record.new(flow.name, flow.path, args.syslog or flow.syslog or cfg.syslog)
     term = Terminal(con, args.quiet, args.verbose)
@@ -85,7 +86,7 @@ def cmd_resume(args, con, err) -> int:
     term.start(engine)
     try:
         choose()
-    except (Stop, CatalogError) as e:
+    except (Stop, CatalogError, TargetError) as e:
         engine.record.close()
         locks.release()
         if isinstance(e, Stop):

@@ -110,8 +110,11 @@ def flow_plan(con: Console, flow: Flow, known: dict | None = None, marks: dict[s
              for k, v in flow.vars.items()]
     for k, v in rows:
         con.print(Text.assemble((f"  {k:<10}", "dim"), v))
-    for t, n in flow.target_notes.items():
-        con.print(Text.assemble((f"  {'Note':<10}", "dim"), t, ": ", "last; " if n.last else "", n.note))
+    for t in dict.fromkeys([*flow.host_notes, *flow.target_notes]):
+        for n in flow.notes_for(t):
+            con.print(Text.assemble((f"  {'Note':<10}", "dim"), t, ": ", n.text))
+            if n.source:
+                con.print(Text.assemble(" " * 12, (f"> {n.source}", "dim")), soft_wrap=True)
 
     values = {k: f"<{k}>" if v is None else v for k, v in flow.vars.items()}
     values["targets"] = flow.targets or ["<target>"]

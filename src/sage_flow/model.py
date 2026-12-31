@@ -60,9 +60,24 @@ class Task(Action):
 
 
 @dataclass
-class TargetNote:
-    note: str = ""
-    last: bool = False
+class Note:
+    """A remark on a target, and the file it comes from."""
+
+    text: str
+    source: str = ""
+
+
+def short_path(path: str | Path, workdir: Path) -> str:
+    """Relative to where the flow runs, if it's in there. Otherwise ~ for the home directory."""
+    path = Path(path)
+    for base in (workdir, workdir.resolve()):
+        if path.is_relative_to(base):
+            return str(path.relative_to(base))
+    try:
+        home = Path.home()
+    except RuntimeError:
+        return str(path)
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
 
 
 @dataclass
@@ -73,7 +88,8 @@ class Flow:
     description: str = ""
     targets: list[str] | None = None      # None: from the command line, or no targets
     group: str | None = None              # an Ansible group, instead of a list
-    target_notes: dict[str, TargetNote] = field(default_factory=dict)
+    target_notes: dict[str, list[Note]] = field(default_factory=dict)
+    host_notes: dict[str, list[Note]] = field(default_factory=dict)     # from the inventory, for a run
     between: str = "low"                  # risk of the gate between two targets
     vars: dict[str, str | None] = field(default_factory=dict)   # None: has to be given
     syslog: str | None = None             # events or full; None: as configured
@@ -84,6 +100,10 @@ class Flow:
     @property
     def takes_targets(self) -> bool:
         return bool(self.uses_target or self.targets or self.group)
+
+    def notes_for(self, target: str) -> list[Note]:
+        """The inventory's, then the flow's own."""
+        return self.host_notes.get(target, []) + self.target_notes.get(target, [])
 
     def phase(self, name: str) -> list[Task]:
         return [t for t in self.tasks if t.phase == name]
