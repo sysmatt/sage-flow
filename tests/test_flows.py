@@ -62,6 +62,8 @@ def test_examples_are_clean(path):
     ("risk: extreme, confirm: '{{ \"\" }}', run: ['true']", "not empty"),
     ("risk: zero, timeout: 1:30, run: ['true']", "20m"),
     ("risk: zero, until: ['true'], run: ['true']", "only goes with 'manual'"),
+    ("risk: low, manual: x, until: ['true'], unless: ['true']", "leave out 'unless'"),
+    ("risk: low, unless: [/no/such/thing], run: ['true']", "doesn't exist"),
     ("risk: zero, manual: do it", "nobody would be asked"),
     ("risk: zero, interactive: true, output: show, run: ['true']", "always on screen"),
     ("risk: zero, interactive: true, output: scroll, run: ['true']", "always on screen"),

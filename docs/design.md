@@ -270,6 +270,7 @@ playbooks of its own.
 | `run` | The command. A list runs as is; a string goes through `bash -euo pipefail -c`, so any failing line fails the task |
 | `manual` | Instead of `run`: instructions for the human, see below |
 | `until` | With `manual`: a command that passes when it's done |
+| `unless` | A command that passes when the task isn't needed, see below |
 | `flow` | Instead of `run`: hand off to another flow; `with` passes it variables |
 | `ask`, `if_stopped` | Text for the gate |
 | `output` | `scroll` puts the output on screen while it runs, `show` when it has ended; default is only the last line, the rest in the log |
@@ -289,6 +290,25 @@ found, before anything runs.
 `sage-flow check <file>` validates everything that can be checked without running:
 unknown keys, missing risk, missing scripts, loops between flows. It warns about a
 `medium` or higher task that no `zero` task follows: a change nobody verifies.
+
+### A task that may not be needed
+
+Nobody should have to type `YES` for something that then does nothing. **[Matt]**
+`unless` is a quick, read-only command that runs just before the question:
+
+```yaml
+  - id: reboot
+    risk: high
+    unless: [scripts/reboot-not-due.sh, "{{ target }}"]
+    run: [scripts/reboot.sh, "{{ target }}"]
+```
+
+- **If it passes, the task counts as passed** without asking, and its last line says why:
+  `✔ Reboot   not needed: running the newest kernel`.
+- **If it fails, for whatever reason, the human is asked**, and what it printed comes
+  first in the question. So one that's broken never leaves out a task.
+- It runs again on a retry and on resume. In a rehearsal it only runs if the task does.
+- `skip` isn't for this: it leaves the whole target.
 
 ### Waiting for a person
 
@@ -700,3 +720,4 @@ None right now.
 | 2026-12-29 | `problem` is the answer when a job by hand can't be done or didn't work |
 | 2026-12-29 | What a flow calls is named `sage-flow-<subject>-<step>`, `.yml` or `.sh`; flow files have no prefix |
 | 2026-12-29 | `output: scroll` per task, `--verbose` for all; the prompt and its cursor blink |
+| 2026-12-31 | `unless` per task: a check just before the question. If it passes, the task isn't needed and nobody is asked |

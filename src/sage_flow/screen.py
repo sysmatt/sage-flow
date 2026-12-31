@@ -175,6 +175,8 @@ def _action(out: Rows, a: Action, values: dict, lead: Text, pad: int = 6) -> Non
         "type " + (render(a.confirm, values) if a.confirm else str(ANSWERS[a.risk]))
     out.print(Text.assemble(lead, (render(a.title, values), "bold")),
               Text.assemble((f" {a.risk} ", RISK_STYLE[a.risk]), " " * (8 - len(a.risk)), (answer, "dim")))
+    if a.unless is not None:
+        out.print(Text.assemble(sp, ("not needed if: ", "dim"), command_text(render_command(a.unless, values)).replace("\n", f"\n{sp}  ")))
     if a.run is not None:
         out.print(Text.assemble(sp, ("$ ", "dim"), command_text(render_command(a.run, values)).replace("\n", f"\n{sp}  ")))
     elif a.flow is not None:

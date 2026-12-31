@@ -57,6 +57,15 @@ class Outcome:
         return "passed" if self.ok else self.how if self.how else "killed" if self.killed else f"failed, exit code {self.code}"
 
 
+def tidy(lines: list[str], most: int = 15) -> list[str]:
+    """For a question: no empty lines around it, and not too many."""
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    return lines if len(lines) <= most else [f"({len(lines) - most} earlier lines are in the log)", *lines[-most:]]
+
+
 class Engine(Desk):
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
@@ -158,7 +167,7 @@ class Engine(Desk):
         try:
             out = dataclasses.replace(
                 a, title=text(a.title), ask=text(a.ask), if_stopped=text(a.if_stopped), manual=text(a.manual),
-                confirm=text(a.confirm), run=command(a.run), until=command(a.until),
+                confirm=text(a.confirm), run=command(a.run), until=command(a.until), unless=command(a.unless),
                 pass_vars={k: render(v, values) for k, v in a.pass_vars.items()})
         except TemplateError as e:
             raise PlanError(f"{where}: {e}") from None
@@ -293,8 +302,16 @@ class Engine(Desk):
         if action.until is not None and (out := self.already_done(action)):
             self.note_task("passed", code=0, seconds=round(out.seconds, 1))
             return out
+        found = []
+        if action.unless is not None and not run:
+            out = self.not_needed(action)
+            if out.ok:
+                self.note_task("passed", code=0, seconds=round(out.seconds, 1), needed=False)
+                return out
+            found = tidy(out.lines)
         if action.risk != "zero" and not run:
-            if self.confirm(action, ["There's no way back from here on."] if task.clears_backout else []) == "problem":
+            if self.confirm(action, ["There's no way back from here on."] if task.clears_backout else [],
+                            found=found) == "problem":
                 out = self.report(action, Outcome(1, 0.0, [], how="didn't work, as you said"))
                 self.note_task("failed", code=1, seconds=0)
                 return out
@@ -324,6 +341,20 @@ class Engine(Desk):
         self.screen.task_done(action, out, ["nothing to do, it's done already"])
         return out
 
+    def not_needed(self, action: Action) -> Outcome:
+        """The task's "unless". Only if it passes is the task left out: one that broke mustn't do that."""
+        self.log("task_start", f"{action.title}: is it needed? {command_text(action.unless)}", command=action.unless)
+        out = self.execute(dataclasses.replace(action, manual=None, flow=None, run=action.unless, unless=None, risk="zero",
+                                               timeout=None, interactive=False, show_output=False, scroll=False))
+        self.log("task_end", f"{action.title}: " + ("not needed" if out.ok else f"needed, or can't tell: {out.text}"), code=out.code)
+        self.last_output = ["(withheld: this task is marked sensitive)"] if action.sensitive else out.lines
+        self.check_stop()
+        if out.ok:
+            why = "" if action.sensitive else next((x.strip() for x in reversed(out.lines) if x.strip()), "")
+            self.screen.task_done(dataclasses.replace(action, show_output=False, scroll=False), out,
+                                  ["not needed" + (f": {why}" if why else "")])
+        return out
+
     def version(self, a: Action, values: dict) -> Action | None:
         """What to really run: in a rehearsal maybe something else, or nothing."""
         if self.rehearsal and a.rehearse != "run":
@@ -332,9 +363,13 @@ class Engine(Desk):
             a = a.rehearse
         return self.fill(a, values, self.task.id)
 
-    def confirm(self, action: Action, body=(), prefix: str = "", options: dict | None = None) -> str:
+    def confirm(self, action: Action, body=(), prefix: str = "", options: dict | None = None, found=()) -> str:
+        """found: what "unless" printed, shown first: it's why this is needed."""
         where = f" {self.target}" if self.target and not prefix else ""
         text, options = action.ask.splitlines(), options or {}
+        if found:
+            hidden = ["(withheld: this task is marked sensitive)"] if action.sensitive else found
+            text = [*hidden, *([""] if text else []), *text]
         if action.manual is not None:
             text += ["By hand:", *(f"  {x}" for x in action.manual.splitlines())]
             if action.until is None:

@@ -16,7 +16,7 @@ from sage_flow.template import RESERVED, TemplateError, render, render_command
 
 ACTION_KEYS = {"title", "risk", "run", "manual", "until", "flow", "with", "confirm", "ask", "if_stopped",
                "timeout", "output", "interactive", "sensitive"}
-TASK_KEYS = ACTION_KEYS | {"id", "rehearse", "backout", "baseline"}
+TASK_KEYS = ACTION_KEYS | {"id", "unless", "rehearse", "backout", "baseline"}
 BACKOUT_KEYS = (ACTION_KEYS | {"rehearse"}) - {"manual", "until"}
 FLOW_KEYS = {"name", "description", "workdir", "targets", "target_notes", "between", "vars", "syslog", "backout", *PHASES}
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -255,6 +255,10 @@ class _Reader:
             self.keys(t, TASK_KEYS, where)
             task = Task(id=tid, phase=phase, **self.action(t, where, title=tid))
             task.rehearse = self.rehearse(t, where, task)
+            if "unless" in t:
+                task.unless = self.command(t["unless"], where, "unless")
+                if "until" in t:
+                    self.error(where, "'until' already looks first whether it's done: leave out 'unless'")
             task.baseline = self.flag(t, "baseline", where)
             if task.baseline and phase != "each":
                 self.error(where, "'baseline' only works in 'each'")
@@ -375,7 +379,7 @@ class _Reader:
             text = fill(a.confirm)
             if text is not None and (not text.strip() or text != text.strip() or "\n" in text):
                 self.error(where, "'confirm' has to be one line, not empty, without spaces around it")
-        for command in (a.run, a.until):
+        for command in (a.run, a.until, a.unless):
             if command is None:
                 continue
             parts = [command] if isinstance(command, str) else command

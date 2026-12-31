@@ -309,3 +309,57 @@ def test_the_other_flow_uses_its_own_targets(nested):
 def test_state_dir_does_not_need_targets(session):
     s = session("name: t\neach:\n  - {id: x, risk: zero, run: 'touch {{ state_dir }}/x'}\n").send("").end()
     assert s.code == 0 and (s.dir / "targets/none/x").exists()
+
+
+# --- not needed ---
+
+UNLESS = """
+name: t
+targets: [a, b]
+each:
+  - id: boot
+    title: Reboot
+    risk: high
+    ask: Reboots it.
+    unless: |
+      %s
+    run: echo {{ target }} >> changed
+  - {id: check, title: Check, risk: zero, run: [echo, fine]}
+"""
+
+
+def test_not_needed(session):
+    s = session(UNLESS % "echo looking; echo 'newest kernel'").send("", "").end()
+    assert s.code == 0 and s.changed == [] and "HIGH RISK" not in s.text and s.text.count("not needed: newest kernel") == 2
+    assert s.state["targets"] == {"a": "completed", "b": "completed"} and s.state["tasks"]["a"]["boot"]["needed"] is False
+
+
+def test_needed_says_why_first(session):
+    s = session(UNLESS % "echo; echo 'new kernel for {{ target }}'; echo; false", "--targets", "a").send("", "YES").end()
+    assert s.code == 0 and s.changed == ["a"]
+    assert "Reboot a\n  ┃ new kernel for a\n  ┃ \n  ┃ Reboots it.\n" in s.text
+
+
+@pytest.mark.parametrize("broken", ["exit 3", "no-such-command", "kill $$"])
+def test_unless_that_breaks_asks(session, broken):
+    s = session(UNLESS % broken, "--targets", "a").send("", "stop").end()
+    assert s.code == 3 and s.changed == [] and "HIGH RISK" in s.text and "can't tell" in s.log
+
+
+def test_unless_runs_again_on_retry(session):
+    flow = (UNLESS % "test -e up").replace("run: echo {{ target }} >> changed", "run: touch up; false")
+    s = session(flow, "--targets", "a").send("", "YES", "retry").end()
+    assert s.code == 0 and "not needed" in s.text
+
+
+def test_unless_in_a_rehearsal(session):
+    s = session(UNLESS % "touch looked", "--targets", "a", rehearse=True).send("", "").end()
+    assert s.code == 0 and not (s.tmp / "looked").exists() and "not needed if: touch looked" in s.text
+
+
+@pytest.mark.parametrize("what", ["manual: Do it.", "flow: other.yml"])
+def test_unless_with_other_kinds(session, tmp_path, what):
+    flow = (UNLESS % "echo no").replace("run: echo {{ target }} >> changed", what)
+    (tmp_path / "other.yml").write_text("name: other\neach:\n  - {id: x, risk: zero, run: [touch, ran]}\n")
+    s = session(flow, "--targets", "a").send("").end()
+    assert s.code == 0 and "not needed: no" in s.text and not (s.tmp / "ran").exists()

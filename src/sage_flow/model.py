@@ -30,6 +30,7 @@ class Action:
     run: list[str] | str | None = None    # a list runs as is, a string through BASH
     manual: str | None = None
     until: list[str] | str | None = None  # manual only: done when this passes
+    unless: list[str] | str | None = None  # a task only: not needed if this passes
     flow: str | None = None
     pass_vars: dict[str, str] = field(default_factory=dict)   # flow only ("with")
     other: Flow | None = None             # flow only: that flow, once it has been looked up
